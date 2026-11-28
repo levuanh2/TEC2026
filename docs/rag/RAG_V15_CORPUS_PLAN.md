@@ -61,4 +61,6 @@ For each topic: what must be found, where to look first, and the evidence type. 
 - D-C1: may IPCC text be served as chunk content without written permission (the current answer is no)? Or should we request permission?
 - D-C2: legal reading of Vietnamese administrative decisions (QĐ 2626, QĐ 4043) as outside copyright protection.
 - D-C3: the first expert (E4) who will review and approve the first rice + carbon slice.
-- D-C4: the first slice: suggested **rice water regime + CH4 + fertiliser N2O**, because the existing engine and the L1 data cover it.
+- D-C4: the embedding / reranker model(s) for a LOCAL offline experiment (shortlist in `RAG_L2_SCIENTIFIC_RAG_ROUND11.md` §D5). Not approved: no model is downloaded or integrated.
+- D-C5: the first slice: suggested **rice water regime + CH4 + fertiliser N2O**, because the existing engine and the L1 data cover it.
+  (Renumbered from D-C4 on 2026-11-28: the owner's Round 12 brief uses D-C4 for the embedding decision; one id, one decision.)

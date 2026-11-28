@@ -11,7 +11,9 @@ mean of the per-query value (docs/rag/RAG_V15_SCIENTIFIC_EVAL.md):
 * recall@k = expected labels matched by at least one chunk in the top k / expected labels;
 * f1@k = per-query harmonic mean of precision@k and recall@k (0 when both are 0);
 * ndcg@k = DCG / ideal DCG with graded gains (expected 2, acceptable 1), each label credited ONCE at
-  its first matching rank, so several chunks of one section do not inflate it;
+  its first matching rank, so several chunks of one section do not inflate it, and each retrieved rank
+  credits at most ONE label (expected labels first), so a section label and its subsection label matching
+  the same chunk cannot push nDCG above 1;
 * hit@k and mrr@10 as before (first relevant rank).
 The runner must retrieve at least max(METRIC_KS) chunks for the @10 values to mean anything.
 
@@ -132,24 +134,42 @@ class QueryOutcome:
     relevant_ranks: tuple[int, ...] = ()
     expected_first_ranks: tuple[int | None, ...] = ()
     acceptable_first_ranks: tuple[int | None, ...] = ()
+    #: nDCG gain ranks: each retrieved rank credited to at most ONE label (expected first), so two labels that
+    #: match the same chunk (a section and its subsection) cannot push nDCG above 1
+    gain_expected_ranks: tuple[int | None, ...] = ()
+    gain_acceptable_ranks: tuple[int | None, ...] = ()
 
 
 def judge(query: EvalQuery, ranked: Sequence[Mapping[str, Any]], latency_ms: float) -> QueryOutcome:
     labels = query.expected + query.acceptable
     first = next((rank for rank, chunk in enumerate(ranked, 1) if any(l.matches(chunk) for l in labels)), None)
-    found = sum(1 for label in query.expected if any(label.matches(chunk) for chunk in ranked[:8]))
+    # legacy report field: expected labels found in the top HIT_KS[-1] (= 8) chunks; recall@k uses expected_first_ranks
+    found = sum(1 for label in query.expected if any(label.matches(chunk) for chunk in ranked[:HIT_KS[-1]]))
     relevant = tuple(rank for rank, chunk in enumerate(ranked, 1) if any(l.matches(chunk) for l in labels))
 
     def first_ranks(group: tuple[Label, ...]) -> tuple[int | None, ...]:
         return tuple(next((rank for rank, chunk in enumerate(ranked, 1) if label.matches(chunk)), None)
                      for label in group)
 
+    used: set[int] = set()
+
+    def exclusive_ranks(group: tuple[Label, ...]) -> tuple[int | None, ...]:
+        out = []
+        for label in group:
+            rank = next((r for r, chunk in enumerate(ranked, 1) if r not in used and label.matches(chunk)), None)
+            if rank is not None:
+                used.add(rank)
+            out.append(rank)
+        return tuple(out)
+
+    gain_expected = exclusive_ranks(query.expected)
+    gain_acceptable = exclusive_ranks(query.acceptable)
     top = [{"rank": rank, "source_id": c.get("source_id"), "document_id": c.get("document_id"),
             "section": c.get("section"), "chunk_id": c.get("chunk_id"), "score": c.get("score")}
            for rank, c in enumerate(ranked[:MRR_K], 1)]
     return QueryOutcome(query.id, query.category, query.negative, len(ranked), first, found,
                         len(query.expected), latency_ms, top, relevant, first_ranks(query.expected),
-                        first_ranks(query.acceptable))
+                        first_ranks(query.acceptable), gain_expected, gain_acceptable)
 
 
 def precision_at(o: QueryOutcome, k: int) -> float:
@@ -170,8 +190,8 @@ def f1_at(o: QueryOutcome, k: int) -> float | None:
 
 
 def ndcg_at(o: QueryOutcome, k: int) -> float | None:
-    gains = ([(rank, EXPECTED_GAIN) for rank in o.expected_first_ranks]
-             + [(rank, ACCEPTABLE_GAIN) for rank in o.acceptable_first_ranks])
+    gains = ([(rank, EXPECTED_GAIN) for rank in o.gain_expected_ranks]
+             + [(rank, ACCEPTABLE_GAIN) for rank in o.gain_acceptable_ranks])
     if not gains:
         return None
     dcg = sum(g / math.log2(rank + 1) for rank, g in gains if rank is not None and rank <= k)

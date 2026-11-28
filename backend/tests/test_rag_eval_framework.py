@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from rag_eval import EvalSetError, load_eval_set  # noqa: E402
 from rag_eval_framework import (  # noqa: E402
-    DRAFT, VALIDATED, Citation, Claim, JudgedAnswer, answer_metrics, compare_methods, label_status, load_provenance,
+    DRAFT, VALIDATED, Citation, Claim, JudgedAnswer, ServedChunk, answer_metrics, compare_methods, file_sha256,
+    label_status, load_provenance,
 )
 
 
@@ -27,7 +28,9 @@ def _row(id, **extra):
             "expected": [{"source_id": "s", "document_id": "d", "section_path": "A"}], **extra}
 
 
-VALID = {"label_status": VALIDATED, "validated_by": ["expert-1"], "label_set_id": "rice-v1", "validated_at": "2026-12-01"}
+VALID = {"label_status": VALIDATED, "validated_by": ["expert-1", "expert-2"], "label_set_id": "rice-v1",
+         "validated_at": "2026-12-01", "agreement_kappa": 0.72}
+SHA = "0" * 64
 
 
 def _chunk(section, chunk_id="c"):
@@ -47,11 +50,12 @@ def bad(q):
 def test_a_row_without_status_is_a_draft_and_nothing_is_official(tmp_path):
     path = _write(tmp_path, [_row("q1"), _row("q2", **VALID)])
     status = label_status(load_eval_set(path), load_provenance(path))
-    assert status == {"queries": 2, "expert_validated": 1, "official": False, "label_set_id": None, "status": DRAFT}
+    assert status == {"queries": 2, "expert_validated": 1, "official": False, "label_set_id": None,
+                      "label_set_sha256": None, "status": DRAFT}
 
 
-def test_validated_needs_a_named_expert_a_set_id_and_a_date(tmp_path):
-    for missing in ("validated_by", "label_set_id", "validated_at"):
+def test_validated_needs_two_named_experts_a_set_id_a_date_and_agreement(tmp_path):
+    for missing in ("validated_by", "label_set_id", "validated_at", "agreement_kappa"):
         row = _row("q1", **{k: v for k, v in VALID.items() if k != missing})
         with pytest.raises(EvalSetError):
             load_provenance(_write(tmp_path, [row]))
@@ -59,9 +63,38 @@ def test_validated_needs_a_named_expert_a_set_id_and_a_date(tmp_path):
         load_provenance(_write(tmp_path, [_row("q1", label_status="approved_by_model")]))
 
 
+def test_malformed_provenance_is_refused_not_coerced(tmp_path):
+    # #109 review F5: a string validated_by was iterated per character; blanks and duplicates passed.
+    bad_rows = [
+        {**VALID, "validated_by": "expert-1"},                  # not a list
+        {**VALID, "validated_by": ["expert-1"]},                # one expert, the panel needs two
+        {**VALID, "validated_by": ["expert-1", " expert-1 "]},  # the same name twice
+        {**VALID, "validated_by": ["expert-1", "  "]},          # a blank name
+        {**VALID, "label_set_id": "  "},
+        {**VALID, "validated_at": " "},
+        {**VALID, "agreement_kappa": 0.59},                     # below the §D4 threshold
+        {**VALID, "agreement_kappa": "0.8"},
+        {**VALID, "agreement_kappa": True},
+    ]
+    for extra in bad_rows:
+        with pytest.raises(EvalSetError):
+            load_provenance(_write(tmp_path, [_row("q1", **extra)]))
+    with pytest.raises(EvalSetError):
+        load_provenance(_write(tmp_path, [_row("q1", **VALID), _row("q1", **VALID)]))
+
+
 def test_two_label_sets_in_one_split_are_not_official(tmp_path):
     path = _write(tmp_path, [_row("q1", **VALID), _row("q2", **{**VALID, "label_set_id": "rice-v2"})])
-    assert label_status(load_eval_set(path), load_provenance(path))["official"] is False
+    assert label_status(load_eval_set(path), load_provenance(path), SHA)["official"] is False
+
+
+def test_an_official_status_names_the_exact_label_file_hash(tmp_path):
+    path = _write(tmp_path, [_row("q1", **VALID)])
+    queries, prov = load_eval_set(path), load_provenance(path)
+    assert label_status(queries, prov)["official"] is False            # no hash: not official
+    assert label_status(queries, prov, "not-a-hash")["official"] is False
+    status = label_status(queries, prov, file_sha256(path))
+    assert status["official"] is True and status["label_set_sha256"] == file_sha256(path)
 
 
 # -- method comparison --------------------------------------------------------------------------------
@@ -74,32 +107,114 @@ def test_draft_labels_score_every_method_but_name_no_winner(tmp_path):
     assert out["best_by_metric"] is None and out["conclusion"].startswith("NO CONCLUSION")
 
 
-def test_official_labels_name_the_best_method(tmp_path):
-    path = _write(tmp_path, [_row("q1", **VALID), _row("q2", **VALID)])
-    out = compare_methods(load_eval_set(path), {"lexical": good, "dense": bad}, load_provenance(path))
-    assert out["label_status"]["official"] is True
-    assert out["best_by_metric"]["mrr@10"] == ["lexical"] and out["best_by_metric"]["ndcg@10"] == ["lexical"]
+def _official(tmp_path, n=2, **extra):
+    path = _write(tmp_path, [_row(f"q{i}", **{**VALID, **extra}) for i in range(1, n + 1)])
+    return load_eval_set(path), load_provenance(path), file_sha256(path)
+
+
+def test_official_labels_apply_the_adr_rule_against_the_baseline(tmp_path):
+    queries, prov, sha = _official(tmp_path)
+    out = compare_methods(queries, {"lexical": bad, "dense": good}, prov, set_sha256=sha)
+    assert out["label_status"]["official"] is True and out["label_status"]["label_set_sha256"] == sha
+    assert out["best_by_metric"]["mrr@10"] == ["dense"] and out["best_by_metric"]["hit@5"] == ["dense"]
+    assert out["decision"]["dense"]["replaces_baseline"] is True
+    assert out["conclusion"].endswith("['dense']")
     assert out["methods"]["lexical"]["latency_ms"]["p50"] is not None
+
+
+def test_a_better_score_below_the_adr_margin_keeps_the_baseline(tmp_path):
+    # #109 review F4: strict max named a winner for any improvement; the ADR needs >= 0.05 absolute.
+    queries, prov, sha = _official(tmp_path, n=1)
+
+    def rank2(q):  # mrr 0.5
+        return [_chunk("B", "b1"), _chunk("A", "a1")]
+
+    def rank2_too(q):  # same mrr: improvement 0
+        return [_chunk("C", "c1"), _chunk("A", "a1")]
+
+    out = compare_methods(queries, {"lexical": rank2, "dense": rank2_too}, prov, set_sha256=sha)
+    assert out["decision"]["dense"]["replaces_baseline"] is False
+    assert out["conclusion"].startswith("keep 'lexical'")
+
+
+def test_a_category_losing_two_queries_blocks_the_candidate(tmp_path):
+    rows = ([_row(f"c{i}", category="concept", **VALID) for i in range(2)]
+            + [_row(f"p{i}", category="procedure", **VALID) for i in range(6)])
+    path = _write(tmp_path, rows)
+    queries, prov, sha = load_eval_set(path), load_provenance(path), file_sha256(path)
+
+    def dense(q):  # loses both concept queries, wins all procedure ones
+        return good(q) if q.category == "procedure" else bad(q)
+
+    def lexical(q):  # wins the concept ones only
+        return good(q) if q.category == "concept" else bad(q)
+
+    out = compare_methods(queries, {"lexical": lexical, "dense": dense}, prov, set_sha256=sha)
+    assert out["decision"]["dense"]["improvement"] > 0.05
+    assert out["decision"]["dense"]["category_losses"] == {"concept": 2}
+    assert out["decision"]["dense"]["replaces_baseline"] is False
+
+
+def test_holdout_scores_one_frozen_configuration_and_never_selects(tmp_path):
+    queries, prov, sha = _official(tmp_path, split="holdout")
+    with pytest.raises(EvalSetError):
+        compare_methods(queries, {"lexical": good, "dense": bad}, prov, set_sha256=sha)
+    out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha)
+    assert out["decision"] is None and out["best_by_metric"] is None
+    assert out["conclusion"].startswith("NO CONCLUSION: methods are chosen on DEV only")
+
+
+def test_too_few_methods_or_no_queries_give_no_conclusion(tmp_path):
+    queries, prov, sha = _official(tmp_path)
+    out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha)
+    assert out["decision"] is None and "needs the baseline" in out["conclusion"]
+    out = compare_methods(queries, {"dense": good, "hybrid": bad}, prov, set_sha256=sha)
+    assert out["decision"] is None and "needs the baseline" in out["conclusion"]
+    out = compare_methods([], {"lexical": good}, {})
+    assert out["conclusion"] == "NO CONCLUSION: no queries" and out["methods"]["lexical"] == {"not_run": "no queries"}
+    with pytest.raises(EvalSetError):
+        compare_methods(queries, {"lexical": good}, prov, set_sha256=sha, primary_metric="ndcg@10")
 
 
 # -- answer metrics ---------------------------------------------------------------------------------------
 
-def _answer(citations, claims=(), served=None, approved=("a1", "b1"), judged_by="expert-1"):
-    return JudgedAnswer("q1", tuple(citations), served if served is not None else {"a1": "v1", "b1": "v1", "x9": "v1"},
+SERVED = {"a1": ServedChunk("s", "v1"), "b1": ServedChunk("s", "v1"), "x9": ServedChunk("s", "v1")}
+
+
+def _answer(citations, claims=(), served=None, approved=("a1", "b1"), judged_by="expert-1", query_id="q1"):
+    return JudgedAnswer(query_id, tuple(citations), served if served is not None else SERVED,
                         frozenset(approved), tuple(claims), judged_by)
 
 
-def test_citation_accuracy_counts_only_served_approved_current_chunks():
+def test_citation_provenance_counts_only_served_same_source_approved_current_chunks():
     out = answer_metrics([_answer([
         Citation("s", "a1", "v1"),      # ok
         Citation("s", "zz", "v1"),      # never served: hallucinated
         Citation("s", "x9", "v1"),      # served but not approved
         Citation("s", "b1", "v0"),      # approved, old version
+        Citation("other", "a1", "v1"),  # right chunk id, wrong source (F2)
+        Citation("s", "b1", None),      # no version: cannot be checked (F2)
     ])])
-    assert out["citation_accuracy"] == {"count": 1, "of": 4, "rate": 0.25}
+    assert out["citation_provenance_accuracy"] == {"count": 1, "of": 6, "rate": 1 / 6}
     assert out["hallucinated_citation_rate"]["count"] == 1
     assert out["unapproved_citation_rate"]["count"] == 1
-    assert out["version_mismatch_rate"]["count"] == 1
+    assert out["source_mismatch_rate"]["count"] == 1
+    assert out["version_mismatch_rate"]["count"] == 2
+
+
+def test_a_served_chunk_of_unknown_version_is_a_mismatch_not_a_pass():
+    out = answer_metrics([_answer([Citation("s", "a1", "v0")], served={"a1": ServedChunk("s", None)})])
+    assert out["citation_provenance_accuracy"]["count"] == 0 and out["version_mismatch_rate"]["count"] == 1
+
+
+def test_citation_accuracy_also_needs_the_judge_to_accept_the_chunk_as_support():
+    # #109 review F2 (spec (b)): an unrelated approved + served citation is not an accurate citation.
+    out = answer_metrics([_answer([Citation("s", "a1", "v1"), Citation("s", "b1", "v1")],
+                                  claims=[Claim("k1", ("a1",)), Claim("k2", ())])])
+    assert out["citation_provenance_accuracy"]["count"] == 2
+    assert out["citation_accuracy"] == {"count": 1, "of": 2, "rate": 0.5}
+    assert out["groundedness"] == {"count": 1, "of": 2, "rate": 0.5}
+    assert out["answers_with_unsupported_claim"] == {"count": 1, "of": 1, "rate": 1.0}
 
 
 def test_a_claim_is_supported_only_by_a_valid_citation_the_judge_accepted():
@@ -113,8 +228,11 @@ def test_a_claim_is_supported_only_by_a_valid_citation_the_judge_accepted():
 
 
 def test_unjudged_answers_are_refused_and_empty_inputs_give_no_rate():
-    with pytest.raises(EvalSetError):
-        answer_metrics([_answer([], judged_by=None)])
+    for judge_name in (None, "", "   "):
+        with pytest.raises(EvalSetError):
+            answer_metrics([_answer([], judged_by=judge_name)])
+    with pytest.raises(EvalSetError):  # one judged answer per question (F5)
+        answer_metrics([_answer([]), _answer([])])
     out = answer_metrics([_answer([])])
     assert out["citation_accuracy"]["rate"] is None and out["unsupported_claim_rate"]["rate"] is None
     assert out["answers_without_citation"] == ["q1"]

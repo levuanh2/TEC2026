@@ -137,3 +137,29 @@ def test_score_reports_every_requested_cutoff_over_positives_only(tmp_path):
         assert f"precision@{k}" in report and f"f1@{k}" in report and f"ndcg@{k}" in report and f"recall@{k}" in report
     assert report["precision@1"] == 1.0 and report["precision@3"] == pytest.approx(1 / 3)
     assert report["ndcg@1"] == 1.0  # the negative query's false positive is not averaged in
+
+
+def test_ndcg_never_exceeds_one_when_two_labels_match_the_same_chunk():
+    # #109 review F1: a section label and its subsection label (or an acceptable label) can match one chunk;
+    # before, both were credited at rank 1 and ndcg@1 was 2.0.
+    sub = Label("s", "d", "A > A.1")
+    both = judge(EvalQuery("o", "dev", "o", "concept", "explain", "q", False, (A, sub)), [_chunk("A > A.1")], 1.0)
+    assert both.expected_first_ranks == (1, 1)  # recall keeps the per-label definition
+    assert recall_at(both, 1) == 1.0
+    for k in (1, 2, 3, 10):
+        assert ndcg_at(both, k) <= 1.0 + 1e-12
+    assert ndcg_at(both, 1) == pytest.approx(1.0)
+    mixed = judge(EvalQuery("m", "dev", "m", "concept", "explain", "q", False, (A,), (sub,)), [_chunk("A > A.1")], 1.0)
+    assert ndcg_at(mixed, 2) == pytest.approx(2 / (2 + 1 / math.log2(3)))
+    # a second chunk lets the other label be credited at its own rank
+    two = judge(EvalQuery("t", "dev", "t", "concept", "explain", "q", False, (A, sub)),
+                [_chunk("A > A.1"), _chunk("A > A.1")], 1.0)
+    assert ndcg_at(two, 2) == pytest.approx(1.0)
+
+
+def test_runner_default_top_k_covers_every_metric_cutoff():
+    # #109 review F3: a default of 8 silently capped precision@10 at 0.8 and made recall@10 == recall@8.
+    from rag_eval import METRIC_KS, RECALL_KS, MRR_K
+    source = (Path(__file__).resolve().parent.parent / "scripts" / "eval_retrieval.py").read_text(encoding="utf-8")
+    assert 'parser.add_argument("--top-k", type=int, default=max(METRIC_KS))' in source
+    assert max(METRIC_KS) >= max(RECALL_KS) and max(METRIC_KS) >= MRR_K

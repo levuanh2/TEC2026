@@ -22,22 +22,26 @@ Each metric is the mean of the per-query value (`rag_eval.py` docstring):
   (Fixed 2026-11-27: before, recall@5 reused the top-8 count.)
 - **F1@k**: the per-query harmonic mean of the two above.
 - **MRR@10**: the reciprocal of the first relevant rank.
-- **nDCG@k**: graded gains (expected 2, acceptable 1). Each label is credited once, at its first rank.
+- **nDCG@k**: graded gains (expected 2, acceptable 1). Each label is credited once, at its first rank, and each retrieved rank
+  credits at most one label (expected first), so nDCG never exceeds 1.
 - **Hit@k**: at least one relevant chunk in the top k.
 - **Negative FPR**: share of negative queries that return any chunk.
 - **Empty-result rate.**
 - **Retrieval latency** p50/p95, measured on the real retrieval RPC.
 
-Every report gives counts next to rates ("17/21"): with about 24 HOLDOUT queries the intervals are wide.
+Hit@k, negative FPR and empty-result rate are reported as counts next to rates ("17/21"); the mean metrics (precision,
+recall, F1, nDCG, MRR) are reported with `positives`, the number of queries they average. The V1 plan sizes HOLDOUT at
+24 queries (`RAG_V1_RETRIEVAL_EVAL_PLAN.md` §3 and §5), so intervals will be wide; no HOLDOUT set exists yet.
 
 ## 3. Generation metrics (defined; measured only on approved runs)
 
 | Metric | Definition | Status |
 |---|---|---|
-| Citation accuracy | Cited chunks that (a) were retrieved in this request and (b) support the sentence they are attached to, divided by all citations. (a) is enforced by code (core gate + E5 answer-time gate); (b) needs a human label. | (a) enforced; (b) not measured |
-| Groundedness | Answer claims supported by a cited chunk, divided by all claims, labelled per claim | not measured |
-| Unsupported claim rate | 1 − groundedness, counted per answer as well (answers with ≥ 1 unsupported claim) | not measured |
-| Abstention accuracy | On questions the corpus cannot answer (negatives) and on "insufficient evidence" positives: abstained / should abstain, and the false-abstention rate on answerable ones | READ tier: measurable now with the composer once labels exist |
+| Citation provenance accuracy | Cited chunks that were served for this question, from the cited source, approved, with the cited version (a version missing on either side is a mismatch), divided by all citations. Enforced at run time by the core gate + E5 answer-time gate; computed by `answer_metrics` as `citation_provenance_accuracy` | computed from judged answers; not measured (no judged answers) |
+| Citation accuracy | Provenance-accurate citations whose chunk the judge also accepted as support for a claim of the answer (`supported_by`), divided by all citations. Per answer, not per sentence: the sentence-to-citation attachment is not modelled | computed; not measured |
+| Groundedness | Answer claims supported by a provenance-accurate cited chunk, divided by all claims, labelled per claim | computed; not measured |
+| Unsupported claim rate | 1 − groundedness, and per answer (`answers_with_unsupported_claim`: answers with ≥ 1 unsupported claim) | computed; not measured |
+| Abstention accuracy | On questions the corpus cannot answer (negatives) and on "insufficient evidence" positives: abstained / should abstain, and the false-abstention rate on answerable ones | NOT computed by `rag_eval_framework` (needs answerability labels); READ tier: measurable with the composer once labels exist |
 | Hallucination (numbers) | Any number not equal to a trusted fact. Already structurally impossible for READ answers (placeholders + fact refs); for L3, measured per answer | READ: enforced by code |
 
 ## 4. Methods to compare (same corpus, same questions, same labels, same split)

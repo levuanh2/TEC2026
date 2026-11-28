@@ -7,7 +7,7 @@ docs/rag/RAG_V1_RETRIEVAL_EVAL_PLAN.md §5. One split per run; HOLDOUT is scored
 
   EVAL_ACCESS_TOKEN=<JWT of a user who can read the season> \\
   python backend/scripts/eval_retrieval.py --set backend/tests/fixtures/rag_eval/<set>.jsonl \\
-      --season-id <uuid> --min-fused-score 0.0 --top-k 8 --out report.json
+      --season-id <uuid> --min-fused-score 0.0 --top-k 10 --out report.json
 
 The token is read from the environment only and never written to the report.
 Exit 0 = evaluated, 2 = usage / configuration error.
@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from infrastructure.config import load_settings  # noqa: E402
 from infrastructure.read_repo import SupabaseReadRepository  # noqa: E402
 from rag_application import RagEvidenceService, RetrievalSettings  # noqa: E402
-from rag_eval import EvalSetError, judge, load_eval_set, score  # noqa: E402
+from rag_eval import METRIC_KS, EvalSetError, judge, load_eval_set, score  # noqa: E402
 from recommendation.rag import RagIntent  # noqa: E402
 
 
@@ -56,7 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--set", type=Path, required=True)
     parser.add_argument("--season-id", required=True)
     parser.add_argument("--min-fused-score", type=float, default=0.0)
-    parser.add_argument("--top-k", type=int, default=8)
+    # The @10 metrics need at least max(METRIC_KS) chunks (rag_eval.py); fewer would cap precision@10 silently.
+    parser.add_argument("--top-k", type=int, default=max(METRIC_KS))
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     token = (os.environ.get("EVAL_ACCESS_TOKEN") or "").strip()
