@@ -42,8 +42,9 @@ def evaluate(*, reader, season_id: str, set_path: Path, min_fused_score: float, 
         result = service.evidence(reader=reader, crop_season_id=season_id, question=query.question,
                                   intent=RagIntent.EVIDENCE, top_k=top_k)
         elapsed = (time.perf_counter() - started) * 1000
-        ranked = [{"source_id": c.source_id, "document_id": c.document_id, "section": c.section,
-                   "chunk_id": c.chunk_id, "score": c.metadata.get("fused_score")} for c in result.evidence]
+        ranked = [{"source_id": c.source_id, "document_id": c.document_id, "document_version": c.document_version,
+                   "section": c.section, "chunk_id": c.chunk_id, "score": c.metadata.get("fused_score")}
+                  for c in result.evidence]
         outcomes.append(judge(query, ranked, elapsed))
     report = cap_to_top_k(score(queries, outcomes), top_k)
     # every score names the exact label file (ROUND11 §D4 step 6); official only if fully expert-validated

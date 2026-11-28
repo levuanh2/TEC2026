@@ -124,7 +124,7 @@ def test_ndcg_credits_each_label_once_with_graded_gains():
 def test_recall_at_5_no_longer_counts_a_label_found_at_rank_7():
     # Before: expected_found was measured in the top 8 and reused for every k, so recall@5 == recall@8.
     query = EvalQuery("r", "dev", "r", "concept", "explain", "q", False, (A,))
-    o = judge(query, [_chunk("Z")] * 6 + [_chunk("A")], 1.0)
+    o = judge(query, [_chunk("Z", chunk=f"z{i}") for i in range(6)] + [_chunk("A")], 1.0)
     report = score([query], [o])
     assert report["recall@5"] == 0.0 and report["recall@8"] == 1.0 and report["recall@10"] == 1.0
 
@@ -153,8 +153,8 @@ def test_ndcg_never_exceeds_one_when_two_labels_match_the_same_chunk():
     assert ndcg_at(mixed, 2) == pytest.approx(2 / (2 + 1 / math.log2(3)))
     # a second chunk lets the other label be credited at its own rank
     two = judge(EvalQuery("t", "dev", "t", "concept", "explain", "q", False, (A, sub)),
-                [_chunk("A > A.1"), _chunk("A > A.1")], 1.0)
-    assert ndcg_at(two, 2) == pytest.approx(1.0)
+                [_chunk("A > A.1", chunk="c1"), _chunk("A > A.1", chunk="c2")], 1.0)
+    assert ndcg_at(two, 2) == pytest.approx(1.0)  # two DISTINCT chunks of the subsection
 
 
 def test_runner_default_top_k_covers_every_metric_cutoff():
@@ -171,11 +171,44 @@ def test_a_run_limited_to_top_k_reports_no_cutoff_above_it(tmp_path):
     # re-review F3 (partial): an explicit --top-k 8 still emitted precision@10 / recall@10 as numbers.
     from rag_eval import cap_to_top_k
     queries = load_eval_set(_write(tmp_path, [_q("p1")]))
-    report = cap_to_top_k(score(queries, [judge(queries[0], [_chunk()] * 8, 1.0)]), 8)
+    report = cap_to_top_k(score(queries, [judge(queries[0], [_chunk(chunk=f"c{i}") for i in range(8)], 1.0)]), 8)
     for key in ("precision@10", "recall@10", "f1@10", "ndcg@10", "mrr@10"):
         assert report[key] is None and key in report["capped_by_top_k"]
     assert report["precision@5"] == 1.0 and report["recall@8"] == 1.0 and report["hit@8"]["count"] == 1
     assert cap_to_top_k(score(queries, [judge(queries[0], [_chunk()], 1.0)]), 10)["capped_by_top_k"] == []
+
+
+def test_a_duplicated_chunk_counts_once():
+    # Round 13 edge case: the same chunk_id twice must not double precision or fill a second label's rank.
+    sub = Label("s", "d", "A > A.1")
+    o = judge(EvalQuery("dup", "dev", "dup", "concept", "explain", "q", False, (A, sub)),
+              [_chunk("A > A.1", chunk="c1"), _chunk("A > A.1", chunk="c1"), _chunk("Z", chunk="z1")], 1.0)
+    assert o.duplicate_ranks == (2,) and o.relevant_ranks == (1,) and o.returned == 3
+    assert precision_at(o, 3) == pytest.approx(1 / 3)
+    assert ndcg_at(o, 3) < 1.0  # the repeat cannot be credited to the second label
+    assert recall_at(o, 3) == 1.0  # both labels do match the one distinct chunk
+
+
+def test_a_versioned_label_does_not_match_another_version():
+    # Round 13 edge case: a superseded (or newer) version of the same document is not the labelled evidence.
+    v2 = Label("s", "d", "A", document_version="v2")
+    query = EvalQuery("ver", "dev", "ver", "concept", "explain", "q", False, (v2,))
+    old = {**_chunk("A", chunk="a-v1"), "document_version": "v1"}
+    new = {**_chunk("A", chunk="a-v2"), "document_version": "v2"}
+    o = judge(query, [old, new], 1.0)
+    assert o.first_rank == 2 and o.relevant_ranks == (2,) and precision_at(o, 1) == 0.0
+    assert judge(query, [old], 1.0).first_rank is None
+    unversioned = judge(EvalQuery("u", "dev", "u", "concept", "explain", "q", False, (A,)), [old], 1.0)
+    assert unversioned.first_rank == 1  # a label without a version keeps the old behaviour
+
+
+def test_no_relevant_result_and_a_short_list_score_zero_not_none(tmp_path):
+    queries = load_eval_set(_write(tmp_path, [_q("p1")]))
+    nothing = score(queries, [judge(queries[0], [_chunk("Z")], 1.0)])
+    assert nothing["precision@5"] == 0.0 and nothing["recall@5"] == 0.0 and nothing["ndcg@5"] == 0.0
+    assert nothing["mrr@10"] == 0.0 and nothing["hit@1"]["count"] == 0 and nothing["failed_queries"] == ["p1"]
+    empty = score(queries, [judge(queries[0], [], 1.0)])
+    assert empty["empty_result_rate"]["count"] == 1 and empty["precision@1"] == 0.0
 
 
 def test_ndcg_assignment_is_optimal_not_greedy():

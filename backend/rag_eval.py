@@ -15,6 +15,8 @@ mean of the per-query value (docs/rag/RAG_V15_SCIENTIFIC_EVAL.md):
   credits at most ONE label (the assignment with the highest DCG), so a section label and its subsection
   label matching the same chunk cannot push nDCG above 1;
 * hit@k and mrr@10 as before (first relevant rank).
+The same chunk returned twice (same source, document, version, section, chunk_id) counts once (later repeats are listed in `duplicate_ranks`, never relevant); a label with a
+`document_version` matches only chunks of that version (another version of the same document is not relevant).
 The runner must retrieve at least max(METRIC_KS) chunks for the @10 values to mean anything.
 
 This module computes; it does not retrieve. The runner (`scripts/eval_retrieval.py`) feeds it
@@ -50,9 +52,13 @@ class Label:
     document_id: str
     section_path: str | None = None
     chunk_ids: tuple[str, ...] = ()
+    #: when set, only chunks of THIS document version match (a superseded / newer version is not relevant)
+    document_version: str | None = None
 
     def matches(self, chunk: Mapping[str, Any]) -> bool:
         if chunk.get("source_id") != self.source_id or chunk.get("document_id") != self.document_id:
+            return False
+        if self.document_version is not None and chunk.get("document_version") != self.document_version:
             return False
         if self.chunk_ids:
             return chunk.get("chunk_id") in self.chunk_ids
@@ -83,7 +89,11 @@ def _labels(rows: Any, where: str) -> tuple[Label, ...]:
     for row in rows:
         if not isinstance(row, dict) or not row.get("source_id") or not row.get("document_id"):
             raise EvalSetError(f"{where}: every label needs source_id and document_id")
-        out.append(Label(row["source_id"], row["document_id"], row.get("section_path"), tuple(row.get("chunk_ids") or ())))
+        version = row.get("document_version")
+        if version is not None and (not isinstance(version, str) or not version.strip()):
+            raise EvalSetError(f"{where}: document_version must be a non-empty string when given")
+        out.append(Label(row["source_id"], row["document_id"], row.get("section_path"), tuple(row.get("chunk_ids") or ()),
+                         version))
     return tuple(out)
 
 
@@ -139,29 +149,43 @@ class QueryOutcome:
     #: labels that match the same chunk cannot push nDCG above 1 and label order cannot drop a match
     label_match_ranks: tuple[tuple[int, ...], ...] = ()
     label_gains: tuple[int, ...] = ()
+    #: ranks whose chunk (source, document, version, section, chunk_id) already appeared higher in the list (kept in `returned`, never relevant again)
+    duplicate_ranks: tuple[int, ...] = ()
 
 
 def judge(query: EvalQuery, ranked: Sequence[Mapping[str, Any]], latency_ms: float) -> QueryOutcome:
     labels = query.expected + query.acceptable
-    first = next((rank for rank, chunk in enumerate(ranked, 1) if any(l.matches(chunk) for l in labels)), None)
+    # The same chunk (same source, document, version, section and chunk_id) returned twice is relevant at most once: a repeat keeps its rank (the list is what the user saw) but
+    # never counts again (precision, nDCG, MRR, hit), so duplicates cannot inflate a score.
+    seen: set[tuple[Any, ...]] = set()
+    duplicate_ranks: list[int] = []
+    for rank, chunk in enumerate(ranked, 1):
+        if chunk.get("chunk_id") is None:
+            continue
+        key = tuple(chunk.get(f) for f in ("source_id", "document_id", "document_version", "section", "chunk_id"))
+        if key in seen:
+            duplicate_ranks.append(rank)
+        seen.add(key)
+    dup = set(duplicate_ranks)
+    distinct = [(rank, chunk) for rank, chunk in enumerate(ranked, 1) if rank not in dup]
+    first = next((rank for rank, chunk in distinct if any(l.matches(chunk) for l in labels)), None)
     # legacy report field: expected labels found in the top HIT_KS[-1] (= 8) chunks; recall@k uses expected_first_ranks
     found = sum(1 for label in query.expected if any(label.matches(chunk) for chunk in ranked[:HIT_KS[-1]]))
-    relevant = tuple(rank for rank, chunk in enumerate(ranked, 1) if any(l.matches(chunk) for l in labels))
+    relevant = tuple(rank for rank, chunk in distinct if any(l.matches(chunk) for l in labels))
 
     def first_ranks(group: tuple[Label, ...]) -> tuple[int | None, ...]:
-        return tuple(next((rank for rank, chunk in enumerate(ranked, 1) if label.matches(chunk)), None)
-                     for label in group)
+        return tuple(next((rank for rank, chunk in distinct if label.matches(chunk)), None) for label in group)
 
     graded = ([(label, EXPECTED_GAIN) for label in query.expected]
               + [(label, ACCEPTABLE_GAIN) for label in query.acceptable])
-    match_ranks = tuple(tuple(r for r, chunk in enumerate(ranked, 1) if label.matches(chunk)) for label, _ in graded)
+    match_ranks = tuple(tuple(r for r, chunk in distinct if label.matches(chunk)) for label, _ in graded)
     gains = tuple(gain for _, gain in graded)
     top = [{"rank": rank, "source_id": c.get("source_id"), "document_id": c.get("document_id"),
             "section": c.get("section"), "chunk_id": c.get("chunk_id"), "score": c.get("score")}
            for rank, c in enumerate(ranked[:MRR_K], 1)]
     return QueryOutcome(query.id, query.category, query.negative, len(ranked), first, found,
                         len(query.expected), latency_ms, top, relevant, first_ranks(query.expected),
-                        first_ranks(query.acceptable), match_ranks, gains)
+                        first_ranks(query.acceptable), match_ranks, gains, tuple(duplicate_ranks))
 
 
 def precision_at(o: QueryOutcome, k: int) -> float:
