@@ -11,6 +11,7 @@ class _FakeActions implements AuthActions {
   int signInCalls = 0;
   int resetCalls = 0;
   String? lastSignInEmail;
+  String? lastSignInPassword;
   String? lastResetEmail;
   Object? signInError;
   Completer<void>? gate;
@@ -19,6 +20,7 @@ class _FakeActions implements AuthActions {
   Future<void> signIn({required String email, required String password}) async {
     signInCalls++;
     lastSignInEmail = email;
+    lastSignInPassword = password;
     if (gate != null) await gate!.future;
     final err = signInError;
     if (err != null) throw err;
@@ -167,5 +169,60 @@ void main() {
 
     expect(actions.resetCalls, 0);
     expect(find.textContaining('nhập email'), findsOneWidget);
+  });
+
+  group('tài khoản demo', () {
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('demo-accounts-button')),
+      );
+      await tester.tap(find.byKey(const ValueKey('demo-accounts-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('nút demo hiện đủ 2 tài khoản Nông hộ và Quản lý HTX', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_wrap(LoginScreen(actions: _FakeActions())));
+      expect(find.text('Tài khoản demo'), findsOneWidget);
+
+      await openSheet(tester);
+
+      expect(find.text('Nông hộ'), findsOneWidget);
+      expect(find.text('Quản lý HTX'), findsOneWidget);
+      expect(find.textContaining('farmer@agricarbon.local'), findsOneWidget);
+      expect(find.textContaining('manager@agricarbon.local'), findsOneWidget);
+    });
+
+    for (final email in [
+      'farmer@agricarbon.local',
+      'manager@agricarbon.local',
+    ]) {
+      testWidgets('chọn $email -> điền sẵn và đăng nhập ngay', (tester) async {
+        final actions = _FakeActions();
+        await tester.pumpWidget(_wrap(LoginScreen(actions: actions)));
+
+        await openSheet(tester);
+        await tester.tap(find.byKey(ValueKey('demo-account-$email')));
+        await tester.pumpAndSettle();
+
+        expect(actions.signInCalls, 1);
+        expect(actions.lastSignInEmail, email);
+        expect(actions.lastSignInPassword, '20082005');
+        expect(find.text(email), findsOneWidget); // ô email đã điền
+      });
+    }
+
+    testWidgets('đóng bảng demo -> KHÔNG đăng nhập', (tester) async {
+      final actions = _FakeActions();
+      await tester.pumpWidget(_wrap(LoginScreen(actions: actions)));
+
+      await openSheet(tester);
+      await tester.tapAt(const Offset(10, 10)); // chạm ra ngoài bảng
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nông hộ'), findsNothing);
+      expect(actions.signInCalls, 0);
+    });
   });
 }
