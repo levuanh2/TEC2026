@@ -137,10 +137,13 @@ describe('SeasonQuestionPanel', () => {
     render(<SeasonQuestionPanel seasonId="s1" audience="farmer" />)
     fireEvent.change(screen.getByLabelText('Câu hỏi của bạn'), { target: { value: 'Tài liệu nào nói về AWD?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi' }))
-    const note = await screen.findByRole('note')
+    // Since main #102 the panel also shows the privacy notice as a named `note`: find the warning by its text and
+    // count only the citation notes.
+    const note = await screen.findByText('Cảnh báo: tài liệu này có mâu thuẫn khoa học (mâu thuẫn với tài liệu tham chiếu) và cần được xác minh lại; không dùng làm hướng dẫn canh tác.')
     expect(note.textContent).toBe('Cảnh báo: tài liệu này có mâu thuẫn khoa học (mâu thuẫn với tài liệu tham chiếu) và cần được xác minh lại; không dùng làm hướng dẫn canh tác.')
     expect(note.closest('li')?.textContent).toContain('Hướng dẫn tưới AWD')       // inside its own citation
-    expect(screen.getAllByRole('note')).toHaveLength(1)                             // the clean citation has none
+    expect(screen.getAllByRole('note').filter((n) => n.getAttribute('aria-label') !== 'Thông báo quyền riêng tư'))
+      .toHaveLength(1)                                                              // the clean citation has none
     expect(document.body.textContent).not.toContain('reference_conflict')
   })
 
