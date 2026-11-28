@@ -188,9 +188,30 @@ def test_out_of_scope_questions_are_a_separate_abstention_set(tmp_path):
     abstention = load_eval_set(_write(tmp_path, [oos, _q("o3", negative=True, category="out_of_scope")]))
     report = score(abstention, [judge(abstention[0], [], 1.0), judge(abstention[1], [_chunk()], 1.0)])
     assert report["positives"] == 0 and report["negative_fpr"] == {"count": 1, "of": 2, "rate": 0.5}
-    assert report["precision@5"] is None and report["mrr@10"] is None  # no retrieval score from refusal probes
+    # no retrieval score from refusal probes (re-review F4: every retrieval metric, not two of them)
+    for k in (1, 3, 5, 10):
+        assert report[f"precision@{k}"] is None and report[f"f1@{k}"] is None and report[f"ndcg@{k}"] is None
+    assert all(report[f"recall@{k}"] is None for k in (1, 3, 5, 8, 10)) and report["mrr@10"] is None
+    assert report["hit@5"]["rate"] is None and report["empty_result_rate"]["rate"] is None
+    assert report["failed_queries"] == ["o3"]  # the probe that returned a chunk
     # an in-corpus negative may still sit with positives (V1 plan)
     assert len(load_eval_set(_write(tmp_path, [_q("p2"), _q("n1", negative=True, category="negative")]))) == 2
+
+
+def test_out_of_scope_spelling_variants_and_mixing_are_refused_everywhere(tmp_path):
+    # re-review F1: case / space / hyphen variants are the same category
+    for variant in ("OUT_OF_SCOPE", " out_of_scope ", "Out-Of-Scope", "out of scope"):
+        with pytest.raises(EvalSetError):
+            load_eval_set(_write(tmp_path, [_q("p1"), _q("o1", negative=True, category=variant)]))
+    # re-review F2: an in-corpus negative does not belong to the abstention set either
+    with pytest.raises(EvalSetError):
+        load_eval_set(_write(tmp_path, [_q("o1", negative=True, category="out_of_scope"),
+                                        _q("n1", negative=True, category="negative")]))
+    # re-review F3: score() refuses a mix built by combining two loaded files
+    pos = load_eval_set(_write(tmp_path, [_q("p1")]))
+    oos = load_eval_set(_write(tmp_path, [_q("o1", negative=True, category="OUT-OF-SCOPE")]))
+    with pytest.raises(EvalSetError):
+        score(pos + oos, [judge(pos[0], [_chunk()], 1.0), judge(oos[0], [], 1.0)])
 
 
 def test_a_duplicated_chunk_counts_once():

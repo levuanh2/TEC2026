@@ -44,6 +44,25 @@ SPLITS = frozenset({"dev", "holdout", "fixture"})
 OUT_OF_SCOPE = "out_of_scope"
 
 
+def is_out_of_scope(category: str) -> bool:
+    """Case-, space- and hyphen-insensitive: "OUT_OF_SCOPE", " out_of_scope ", "out-of-scope" all count."""
+    return category.strip().lower().replace("-", "_").replace(" ", "_") == OUT_OF_SCOPE
+
+
+def check_scope_separation(queries: Sequence[EvalQuery], where: str) -> None:
+    """Protocol (Round 14): an abstention set holds ONLY out-of-scope questions, all negative; a retrieval set holds
+    none. In-corpus negatives belong to the retrieval set (V1 plan), never to the abstention set, so the two
+    false-positive rates are never pooled. Enforced at load AND in score(), so combining files cannot bypass it."""
+    oos = [q for q in queries if is_out_of_scope(q.category)]
+    if not oos:
+        return
+    if any(not q.negative for q in oos):
+        raise EvalSetError(f"{where}: an {OUT_OF_SCOPE} question is a negative (abstention) query")
+    if len(oos) != len(queries):
+        raise EvalSetError(f"{where}: {OUT_OF_SCOPE} questions form a separate abstention set; this set also holds "
+                           f"{len(queries) - len(oos)} other question(s) (positive or in-corpus negative)")
+
+
 class EvalSetError(ValueError):
     pass
 
@@ -118,8 +137,6 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
         if groups.setdefault(row["group"], row["split"]) != row["split"]:
             raise EvalSetError(f"{where}: group {row['group']!r} appears in two splits")
         negative = bool(row.get("negative", False))
-        if row["category"] == OUT_OF_SCOPE and not negative:
-            raise EvalSetError(f"{where}: an {OUT_OF_SCOPE} question is a negative (abstention) query")
         expected = _labels(row.get("expected", []), where)
         if negative and expected:
             raise EvalSetError(f"{where}: a negative query has no expected label")
@@ -130,12 +147,7 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
                                  int(row.get("set_version", 1))))
     if not queries:
         raise EvalSetError(f"{path.name}: empty")
-    # Protocol: OUT_OF_SCOPE questions form their own abstention benchmark. A positive retrieval set may hold
-    # in-corpus negatives (e.g. a question about a crop the corpus does not cover), never out-of-scope ones,
-    # so a refusal score is never averaged into, or hidden by, retrieval scores.
-    if any(q.category == OUT_OF_SCOPE for q in queries) and any(not q.negative for q in queries):
-        raise EvalSetError(f"{path.name}: {OUT_OF_SCOPE} questions belong to the separate abstention set, "
-                           "not to a set with positive retrieval queries")
+    check_scope_separation(queries, path.name)
     return queries
 
 
@@ -282,6 +294,7 @@ def score(queries: Iterable[EvalQuery], outcomes: Iterable[QueryOutcome]) -> dic
     splits = {q.split for q in queries}
     if len(splits) != 1:
         raise EvalSetError(f"score one split at a time, got {sorted(splits)}")
+    check_scope_separation(queries, "score()")
     by_id = {o.id: o for o in outcomes}
     positives = [by_id[q.id] for q in queries if not q.negative]
     negatives = [by_id[q.id] for q in queries if q.negative]
