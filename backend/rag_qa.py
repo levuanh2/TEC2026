@@ -467,11 +467,11 @@ class RagQuestionService:
 
     def __init__(self, *, carbon_service: Any, llm_client: StructuredLlmClient | None = None,
                  retrieval: RetrievalSettings | None = None, write_gate: WriteGate | None = None,
-                 quota: QuotaGate | None = None, citation_sink: CitationSink | None = None,
-                 action_tier_enabled: bool = True,
+                 quota: QuotaGate | None = None, action_tier_enabled: bool = True,
                  rate_limiter: question_rate_limit.QuestionRateLimiter | None = None,
                  allowed_user_ids: frozenset[str] | None = None,
-                 deadline_seconds: float = QUESTION_DEADLINE_SECONDS, pg_budget: int = QA_PG_BUDGET) -> None:
+                 deadline_seconds: float = QUESTION_DEADLINE_SECONDS, pg_budget: int = QA_PG_BUDGET,
+                 citation_sink: CitationSink | None = None) -> None:
         self._carbon = carbon_service
         #: M6.1 local/CI prototype: None (the default, and production) records nothing.
         self._citations = citation_sink
