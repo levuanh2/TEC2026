@@ -10,6 +10,14 @@ docs/rag/RAG_V1_ARCHITECTURE.md §11):
 * Action intents (recommend, what_if) need Core V1 WRITE (D1: an active farmer of the season's
   HTX AND `user_can_write_crop`). Only they reach `LlmActionGenerator`, and only when a
   provider is configured server-side (`infrastructure/llm_client.py`).
+* READ-only by default: action intents (and any non-ASK mode) are refused with
+  `action_tier_disabled` before ANY read unless the server sets
+  `RAG_QA_ACTION_TIER_ENABLED=true`. Without that flag the composition root never builds a
+  provider client, whatever `RAG_LLM_*` / `GEMINI_*` / `DEEPSEEK_*` say.
+* Per-user rate limit (`infrastructure/question_rate_limit.py`): right after the lock, the
+  caller's JWT is verified by Supabase Auth and one question is counted against the verified
+  user id; over the limit -> 429 `question_rate_limited` before any season, Carbon or
+  knowledge read, identically for every season id.
 * Every answer, composed or generated, passes the core's schema, citation, fact-reference,
   prose and intent gates. Then one more structural gate runs here: a generated recommendation
   must name a deterministic rule the season really has (`rule_code`). A model can therefore
@@ -21,17 +29,22 @@ Nothing is persisted (D4): no question, answer, evidence or generated recommenda
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 import os
+import threading
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any
 
 from infrastructure.llm_client import LlmUnavailable, StructuredLlmClient
 from infrastructure.llm_quota import QuotaGate, QuotaRefused
+from infrastructure import pg_pool, profiling, question_rate_limit, request_deadline
 from infrastructure.read_repo import ReadNotFoundError
 from rag_citation_events import CitationSink, RecordingRetriever, build_event, record_safely
 from rag_application import CallerSeasonScopeResolver, LexicalKnowledgeRetriever, RetrievalSettings, WriteGate
@@ -50,6 +63,8 @@ from recommendation.rag import (
     RagQuestionRequest,
     UnsupportedWhatIfDimension,
 )
+from recommendation.rag.errors import (ActionTierDisabled, QuestionNotEnabledForAccount, QuestionRateLimitUnavailable,
+                                       QuestionRateLimited)
 from recommendation.rag.models import SIMULABLE_SCENARIOS
 from recommendation.rag.informational import CapabilityRoutedGenerator
 
@@ -57,6 +72,17 @@ logger = logging.getLogger("agricarbon.rag")
 
 #: Other seasons of the same plot used as COMPARE form A (caller-readable, RLS).
 MAX_COMPARISON_SEASONS = 3
+
+#: L1 #103 A1. Whole-question server deadline. Production READ p95 is ~8 s on main and ~3 s with the
+#: overlapped fact reads, max 8.4 s; the web client gives up at 45 s. Past it the question is refused
+#: (503 `question_timeout`) and every DB / HTTP call it still has in flight is cut at the same instant
+#: (infrastructure/request_deadline.py), so its connections go back to the pool.
+QUESTION_DEADLINE_SECONDS = 20.0
+#: L1 #103 A1. Of the pg pool's `pg_pool.MAX_SIZE` (8) connections, Q&A may hold at most this many at
+#: once (rate-limit check + the 2 Carbon reads of each question), so a burst of questions can never take
+#: the pool from the Carbon calculation / write APIs. A question that cannot get a slot before its
+#: deadline is refused like any other timeout.
+QA_PG_BUDGET = 4
 
 
 # -- facts source (Core V1 reads, caller-scoped) -----------------------------
@@ -69,29 +95,124 @@ class CallerSeasonFactsSource:
     reads (`stored`, `readiness`) sit behind the same caller-scoped gate as the Carbon routes.
     """
 
-    def __init__(self, reader: Any, carbon_service: Any) -> None:
+    def __init__(self, reader: Any, carbon_service: Any, *, concurrent: bool = True) -> None:
         self._reader = reader
         self._carbon = carbon_service
+        self._concurrent = concurrent
+        # crop_season_id -> {read name: ("ok", value) | ("error", exception)}
+        self._outcomes: dict[str, dict[str, tuple[str, Any]]] = {}
+        #: stage timings of the last concurrent run (ms; `pending` = workers still running at the deadline)
+        self.stages: dict[str, float] = {}
+
+    def _reads(self, crop_season_id: str) -> dict[str, Callable[[], Any]]:
+        """The season's independent fact reads, each exactly the call the sequential
+        version made (same caller-scoped reader, same service-role Carbon reads)."""
+        sid = crop_season_id
+        return {
+            "season": lambda: self._reader.season(sid),
+            "activity_summary": lambda: self._reader.activity_summary(sid),
+            "metrics": lambda: self._reader.metrics(sid),
+            "carbon_actual": lambda: self._carbon.stored(sid, "as_recorded"),
+            "carbon_readiness": lambda: self._carbon.readiness(sid),
+            "recommendations": lambda: self._reader.recommendations(sid),
+            "comparison_seasons": lambda: self._comparison_seasons(sid),
+        }
+
+    def _outcome(self, name: str, crop_season_id: str) -> Any:
+        """The result of one read, or its exception re-raised at the moment the caller asks
+        for it, exactly as the sequential call would have raised it.
+
+        Latency (L1 profile 2026-11-27, production image on EC2): these 7 reads ran one
+        after another, about 4.3 s of a 5.8 s question, because each is several
+        Sydney -> Seoul round trips. None depends on another's result, so on the first
+        request for a season all 7 start at once and every later call is served from what
+        they returned. This adapter is only called AFTER the scope resolver has authorized
+        the season (and after the cohort gate and the rate limit), so nothing is read
+        earlier than before: only the reads that were already going to run overlap. Each
+        worker runs in a fresh context that carries only the request profile (see `_run_all`).
+
+        One instance serves ONE request on ONE thread (built per request in `answer`); it is
+        not meant to be shared across threads.
+        """
+        outcomes = self._outcomes.get(crop_season_id)
+        if outcomes is None:
+            outcomes = self._outcomes[crop_season_id] = self._run_all(self._reads(crop_season_id))
+        kind, value = outcomes[name]
+        if kind == "error":
+            raise value
+        return value
+
+    def _run_all(self, reads: Mapping[str, Callable[[], Any]]) -> dict[str, tuple[str, Any]]:
+        def settle(read: Callable[[], Any]) -> tuple[str, Any]:
+            try:
+                return ("ok", read())
+            except Exception as exc:  # noqa: BLE001 - re-raised by `_outcome` at the caller's own call
+                return ("error", exc)
+
+        if not self._concurrent:
+            return {name: settle(read) for name, read in reads.items()}
+        profile = profiling.current()
+        deadline_at, budget = request_deadline.at(), pg_pool.current_budget()
+        lock = threading.Lock()
+        queue_ms: list[float] = []
+        run_ms: list[float] = []
+
+        def in_worker(read: Callable[[], Any], submitted: float) -> tuple[str, Any]:
+            # A FRESH context, not a copy of the caller's: only the request profile, the request deadline
+            # and the Q&A pool budget cross into the worker. A copy would also carry `pg_pool.bound()` /
+            # `PostgresCarbonRepository.session()` state, and two workers would then share ONE psycopg
+            # connection (not thread-safe for concurrent statements). Without that state each worker
+            # checks out its own connection.
+            started = time.monotonic()
+            profiling.attach(profile)
+            with request_deadline.bound(deadline_at), pg_pool.budget(budget):
+                outcome = settle(read)
+            with lock:
+                queue_ms.append((started - submitted) * 1000)
+                run_ms.append((time.monotonic() - started) * 1000)
+            return outcome
+
+        # Not `with ThreadPoolExecutor(...)`: its exit joins every worker, so one hung read would hold the
+        # request past any deadline. The wait ends at the request deadline; a worker still running then is
+        # never joined (shutdown(wait=False)) and its own DB / HTTP calls end at the same deadline.
+        pool = ThreadPoolExecutor(max_workers=len(reads), thread_name_prefix="rag-facts")
+        waited = time.monotonic()
+        try:
+            futures = {name: pool.submit(contextvars.Context().run, in_worker, read, time.monotonic())
+                       for name, read in reads.items()}
+            _, pending = wait(futures.values(), timeout=request_deadline.remaining())
+        finally:
+            closing = time.monotonic()
+            pool.shutdown(wait=False, cancel_futures=True)
+            done_at = time.monotonic()
+            with lock:
+                self.stages = {"wait_ms": (closing - waited) * 1000, "shutdown_ms": (done_at - closing) * 1000,
+                               "queue_ms_max": max(queue_ms, default=0.0), "worker_ms_max": max(run_ms, default=0.0)}
+        self.stages["pending"] = float(len(pending))
+        # A read still running at the deadline is an error like any other read error: raised when the caller
+        # asks for it (never re-run: the outcomes are stored), and the question ends as `question_timeout`.
+        late = request_deadline.DeadlineExceeded("a season fact read was still running at the request deadline")
+        return {name: ("error", late) if future in pending else future.result() for name, future in futures.items()}
 
     def season(self, crop_season_id: str) -> Mapping[str, Any]:
-        return self._reader.season(crop_season_id)
+        return self._outcome("season", crop_season_id)
 
     def activity_summary(self, crop_season_id: str) -> Mapping[str, Any]:
-        return self._reader.activity_summary(crop_season_id)
+        return self._outcome("activity_summary", crop_season_id)
 
     def metrics(self, crop_season_id: str) -> Mapping[str, Any]:
-        return self._reader.metrics(crop_season_id)
+        return self._outcome("metrics", crop_season_id)
 
     def carbon_actual(self, crop_season_id: str) -> Mapping[str, Any] | None:
-        return self._carbon.stored(crop_season_id, "as_recorded")
+        return self._outcome("carbon_actual", crop_season_id)
 
     def carbon_readiness(self, crop_season_id: str) -> Mapping[str, Any] | None:
-        return self._carbon.readiness(crop_season_id)
+        return self._outcome("carbon_readiness", crop_season_id)
 
     def recommendation_signals(self, crop_season_id: str, *, fresh: bool) -> Sequence[Mapping[str, Any]]:
         if fresh:  # preview is refused by the route; never evaluate rules here
             raise RagAccessDenied("preview mode is not available")
-        return self._reader.recommendations(crop_season_id)
+        return self._outcome("recommendations", crop_season_id)
 
     def cv_signals(self, crop_season_id: str) -> Sequence[Mapping[str, Any]]:
         return ()  # not wired in V1 Q&A: CV results stay on their own screen
@@ -100,6 +221,9 @@ class CallerSeasonFactsSource:
         return ()  # Core V1 has no finalized benchmark source
 
     def comparison_seasons(self, crop_season_id: str) -> Sequence[Mapping[str, Any]]:
+        return self._outcome("comparison_seasons", crop_season_id)
+
+    def _comparison_seasons(self, crop_season_id: str) -> list[dict[str, Any]]:
         season = self._reader.season(crop_season_id)
         organization_id = self._reader.season_lineage(crop_season_id)["organization_id"]
         others = [row for row in self._reader.seasons_for_plot(str(season["plot_id"]))
@@ -291,30 +415,150 @@ class QuestionInput:
     what_if_scenario: str | None = None
 
 
+#: Intents that produce action-tier content (a generated recommendation or a what-if impact).
+ACTION_INTENTS: frozenset[RagIntent] = frozenset({RagIntent.RECOMMEND, RagIntent.WHAT_IF})
+
+#: Server-side switch for the action tier. Anything but the exact string "true" keeps the
+#: service READ-only (explain, compare, evidence, data_gap).
+ACTION_TIER_ENV = "RAG_QA_ACTION_TIER_ENABLED"
+
+
+def action_tier_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
+    env = os.environ if env is None else env
+    return (env.get(ACTION_TIER_ENV) or "").strip().lower() == "true"
+
+
+#: Pilot cohort gate. A comma-separated list of Supabase Auth user ids allowed to ask; the
+#: exact value "*" opens Q&A to every signed-in user (an owner decision, never the default).
+#: Unset or empty = nobody (fail closed): turning RAG_QA_ENABLED on never opens the pilot to
+#: all users by accident.
+ALLOWED_USERS_ENV = "RAG_QA_ALLOWED_USER_IDS"
+
+
+def pilot_cohort_from_env(env: Mapping[str, str] | None = None) -> frozenset[str] | None:
+    """`None` = no cohort restriction ("*"); a frozenset = only these user ids (empty = nobody).
+    A value that is not a UUID makes start-up fail, like a bad rate-limit setting."""
+    env = os.environ if env is None else env
+    raw = (env.get(ALLOWED_USERS_ENV) or "").strip()
+    if raw == "*":
+        logger.warning("rag_question_cohort mode=open_to_all_signed_in_users")
+        return None
+    ids: set[str] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.add(str(uuid.UUID(part)))
+        except ValueError:
+            raise ValueError(f"{ALLOWED_USERS_ENV} must be '*' or comma-separated UUIDs") from None
+    logger.info("rag_question_cohort mode=%s users=%s", "allow_list" if ids else "closed", len(ids))
+    return frozenset(ids)
+
+
 class RagQuestionService:
-    """`POST /v1/crop-seasons/{id}/questions`. Long-lived; per-request reader."""
+    """`POST /v1/crop-seasons/{id}/questions`. Long-lived; per-request reader.
+
+    `action_tier_enabled=False` is the READ-only service: every action intent and every
+    non-ASK mode is refused before scope resolution, retrieval, Carbon simulation or any
+    other read, and a provider client passed in is dropped, so it can never be called.
+    """
 
     def __init__(self, *, carbon_service: Any, llm_client: StructuredLlmClient | None = None,
                  retrieval: RetrievalSettings | None = None, write_gate: WriteGate | None = None,
-                 quota: QuotaGate | None = None, citation_sink: CitationSink | None = None) -> None:
+                 quota: QuotaGate | None = None, action_tier_enabled: bool = True,
+                 rate_limiter: question_rate_limit.QuestionRateLimiter | None = None,
+                 allowed_user_ids: frozenset[str] | None = None,
+                 deadline_seconds: float = QUESTION_DEADLINE_SECONDS, pg_budget: int = QA_PG_BUDGET,
+                 citation_sink: CitationSink | None = None) -> None:
         self._carbon = carbon_service
         #: M6.1 local/CI prototype: None (the default, and production) records nothing.
         self._citations = citation_sink
-        self._llm = llm_client
+        self._deadline_seconds = deadline_seconds
+        # One per process (the service is long-lived): shared by every in-flight question.
+        self._pg_budget = threading.BoundedSemaphore(pg_budget)
+        self._rate_limiter = rate_limiter
+        # None = no cohort restriction (tests / "*"); a set = only these verified user ids.
+        self._allowed_user_ids = (None if allowed_user_ids is None
+                                  else frozenset(str(uuid.UUID(u)) for u in allowed_user_ids))
+        self._action_tier_enabled = action_tier_enabled
+        self._llm = llm_client if action_tier_enabled else None
         self._retrieval = retrieval or RetrievalSettings()
         self._write_gate = write_gate
         self._quota = quota
 
     @property
+    def action_tier_enabled(self) -> bool:
+        return self._action_tier_enabled
+
+    @property
     def action_generation_configured(self) -> bool:
         return self._llm is not None
+
+    @property
+    def rate_limited(self) -> bool:
+        return self._rate_limiter is not None
+
+    @property
+    def cohort_restricted(self) -> bool:
+        return self._allowed_user_ids is not None
+
+    def _verify_caller(self, reader: Any) -> str | None:
+        """Supabase Auth verification (one call) when the cohort gate or the rate limit needs the
+        user id, then the cohort gate. `reader.user_id()` raises `InvalidTokenError` (401) for an
+        expired, invalid, logged-out or revoked JWT, before any quota row is touched. A caller
+        outside the approved cohort is refused here: no quota is used and nothing about any
+        season is read, so the refusal is the same for every season id."""
+        if self._allowed_user_ids is None and self._rate_limiter is None:
+            return None
+        user_id = str(reader.user_id())
+        if not self.in_cohort(user_id):
+            raise QuestionNotEnabledForAccount("this account is not in the approved Q&A cohort")
+        return user_id
+
+    def in_cohort(self, user_id: str) -> bool:
+        """The ONE cohort decision, used by `answer` (refuses with 403) and by GET /v1/me's
+        `ai_qa_available` (shows or hides the web panel), so the two can never disagree.
+        `user_id` must already be verified by Supabase Auth. True only for a listed id, or for
+        every id when the cohort is unrestricted ("*"); an empty cohort or a value that is not a
+        UUID is False. Visibility is not authorization: `answer` still checks the tenant scope."""
+        if self._allowed_user_ids is None:
+            return True
+        try:
+            return str(uuid.UUID(str(user_id))) in self._allowed_user_ids
+        except ValueError:
+            return False
+
+    def _consume_question(self, user_id: str, request_id: str | None) -> str:
+        """Count one question for the user verified by `_verify_caller`. Nothing else is read
+        before the limit, so an over-limit request is the same for every season id."""
+        try:
+            self._rate_limiter.consume(user_id, request_id=request_id)
+        except question_rate_limit.QuestionRateLimited as exc:
+            raise QuestionRateLimited(retry_after_seconds=exc.retry_after_seconds) from None
+        except question_rate_limit.QuestionRateLimitUnavailable:
+            raise QuestionRateLimitUnavailable("the question rate limit store is unavailable") from None
+        return user_id
 
     def answer(self, *, reader: Any, crop_season_id: str, question: QuestionInput,
                request_id: str | None = None) -> dict[str, Any]:
         started = time.perf_counter()
         meter = UsageMeter()
         status, error_code = "error", None
+        facts: CallerSeasonFactsSource | None = None
+        # L1 #103 A1: the whole question runs under one deadline and the Q&A share of the pg pool.
+        limits = contextlib.ExitStack()
+        limits.enter_context(request_deadline.bound(time.monotonic() + self._deadline_seconds))
+        limits.enter_context(pg_pool.budget(self._pg_budget))
         try:
+            if not self._action_tier_enabled and (question.intent in ACTION_INTENTS
+                                                  or question.mode is not RagMode.ASK):
+                # First statement: nothing is read, simulated, retrieved or generated, and the
+                # refusal is the same for every season, so it reveals nothing about scope.
+                raise ActionTierDisabled("the action tier is disabled on this server")
+            verified_user_id = self._verify_caller(reader)
+            if self._rate_limiter is not None:
+                self._consume_question(verified_user_id, request_id)
             if question.mode is not RagMode.ASK:
                 raise RagAccessDenied("only ask mode is available")
             hypothetical = None
@@ -330,7 +574,8 @@ class RagQuestionService:
             if llm is not None and self._quota is not None:
                 # Counted only when the provider is about to be called, i.e. after the WRITE
                 # check, the rule-code short-circuit and retrieval (orchestrator order).
-                llm = GuardedLlmClient(llm, self._quota, user_id=str(reader.user_id()), purpose="action")
+                llm = GuardedLlmClient(llm, self._quota, user_id=verified_user_id or str(reader.user_id()),
+                                       purpose="action")
             action = LlmActionGenerator(llm, meter) if llm is not None else None
             recorder = RecordingRetriever(LexicalKnowledgeRetriever(reader, self._retrieval))
             orchestrator = RagOrchestrator(
@@ -338,9 +583,10 @@ class RagQuestionService:
                 generator=CapabilityRoutedGenerator(action=action),
                 what_if=CarbonScenarioWhatIf(self._carbon),
             )
+            facts = CallerSeasonFactsSource(reader, self._carbon)
             result = orchestrator.answer(
                 request, scope_resolver=CallerSeasonScopeResolver(reader, write_gate=self._write_gate),
-                facts=CallerSeasonFactsSource(reader, self._carbon),
+                facts=facts,
             )
             assert_recommendations_follow_rules(result)
             status = result.status
@@ -353,14 +599,95 @@ class RagQuestionService:
                 response_emitted=True, retrieval_mode="demo" if self._retrieval.include_demo else "production"))
             return body
         except RagError as exc:
+            if _deadline_failure(exc):
+                error_code = QuestionTimedOut.code
+                raise QuestionTimedOut("the question did not finish before its deadline") from exc
             error_code = exc.code
             raise
+        except Exception as exc:
+            if _deadline_failure(exc):
+                error_code = QuestionTimedOut.code
+                raise QuestionTimedOut("the question did not finish before its deadline") from exc
+            raise
         finally:
+            left = request_deadline.remaining()
+            limits.close()
+            tier = "read_and_action" if self._action_tier_enabled else "read_only"
             logger.info(
                 "rag_question request_id=%s intent=%s mode=%s status=%s error=%s llm_calls=%s "
-                "input_tokens=%s output_tokens=%s cost_usd=%s llm_ms=%s total_ms=%s",
+                "input_tokens=%s output_tokens=%s cost_usd=%s llm_ms=%s total_ms=%s tier=%s",
                 request_id, question.intent, question.mode, status, error_code, meter.calls, meter.input_tokens,
-                meter.output_tokens, meter.cost_usd, meter.latency_ms, int((time.perf_counter() - started) * 1000))
+                meter.output_tokens, meter.cost_usd, meter.latency_ms, int((time.perf_counter() - started) * 1000),
+                tier)
+            if meter.calls and not self._action_tier_enabled:
+                # Impossible by construction (a READ-only service holds no provider client); a
+                # tripwire for monitoring (scripts/ops/rag_qa_log_summary.py), never expected.
+                logger.error("rag_alert llm_calls_in_read_only request_id=%s llm_calls=%s", request_id, meter.calls)
+            _log_stages(request_id, error_code == QuestionTimedOut.code, self._deadline_seconds, left, facts)
+
+
+class QuestionTimedOut(RagError):
+    """The question hit `QUESTION_DEADLINE_SECONDS` (or found no Q&A pool slot before it): 503."""
+
+    code = "question_timeout"
+
+
+def _timeout_types() -> tuple[type[BaseException], ...]:
+    types: list[type[BaseException]] = [TimeoutError]  # includes request_deadline.DeadlineExceeded
+    with contextlib.suppress(Exception):
+        import psycopg
+        types.append(psycopg.errors.QueryCanceled)  # statement_timeout
+    with contextlib.suppress(Exception):
+        from psycopg_pool import PoolTimeout
+        types.append(PoolTimeout)
+    with contextlib.suppress(Exception):
+        import httpx
+        types.append(httpx.TimeoutException)
+    return tuple(types)
+
+
+_TIMEOUT_TYPES = _timeout_types()
+#: a pool / semaphore wait that ends AT the deadline may return a few ms early (timer resolution)
+_DEADLINE_SLACK_SECONDS = 0.25
+
+
+def _deadline_failure(exc: BaseException) -> bool:
+    """True when `exc` is (or was caused by) a timeout AND the request deadline has passed: the
+    question ran out of time. A tenant-isolation violation is never re-labelled, whatever its cause."""
+    left = request_deadline.remaining()
+    if left is None or left > _DEADLINE_SLACK_SECONDS:
+        return False
+    if getattr(exc, "code", None) == "tenant_isolation_violation":
+        return False
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, _TIMEOUT_TYPES):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _log_stages(request_id: str | None, timed_out: bool, deadline_s: float, left_s: float | None,
+                facts: CallerSeasonFactsSource | None) -> None:
+    """One line per question with the time spent in each stage (L1 #103 A1, the 33 s stall). Timings
+    and counts only: no question text, user, season, token or SQL."""
+    profile = profiling.current()
+    phases, labels = profile.snapshot() if profile is not None else ({}, {})
+    acquire = labels.pop("pg acquire", []) + labels.pop("pg connect", [])
+    pg_exec = [x for label, xs in labels.items() if label.startswith("carbon pg") for x in xs]
+    http = [x for label, xs in labels.items() if not label.startswith("carbon pg") for x in xs]
+    f = facts.stages if facts is not None else {}
+    logger.info(
+        "rag_question_stages request_id=%s timed_out=%s deadline_ms=%d left_ms=%s budget_wait_ms=%.0f "
+        "pg_acquire_n=%d pg_acquire_ms_max=%.0f pg_exec_n=%d pg_exec_ms=%.0f pg_release_ms=%.0f http_n=%d "
+        "http_ms=%.0f http_ms_max=%.0f facts_queue_ms_max=%.0f facts_worker_ms_max=%.0f facts_wait_ms=%.0f "
+        "facts_shutdown_ms=%.0f facts_pending=%d",
+        request_id, timed_out, int(deadline_s * 1000), "none" if left_s is None else int(left_s * 1000),
+        phases.get("pg budget wait", 0.0), len(acquire), max(acquire, default=0.0), len(pg_exec), sum(pg_exec),
+        phases.get("pg release", 0.0), len(http), sum(http), max(http, default=0.0), f.get("queue_ms_max", 0.0),
+        f.get("worker_ms_max", 0.0), f.get("wait_ms", 0.0), f.get("shutdown_ms", 0.0), int(f.get("pending", 0)))
 
 
 def _event_id(request_id: str | None) -> str:
@@ -392,6 +719,7 @@ def to_response(result: RagAnswerResult, meter: UsageMeter, *, composed: bool) -
 #: RAG error code -> HTTP status (docs/rag/RAG_V1_ARCHITECTURE.md §15).
 HTTP_STATUS: dict[str, int] = {
     "not_found": 404,
+    "action_tier_disabled": 503,
     "unsupported_what_if_dimension": 422,
     "retrieval_unavailable": 503,
     "generation_unavailable": 503,
@@ -401,46 +729,76 @@ HTTP_STATUS: dict[str, int] = {
     "fact_reference_mismatch": 502,
     "tenant_isolation_violation": 500,
     "quota_exceeded": 429,
+    "question_rate_limited": 429,
+    "question_rate_limit_unavailable": 503,
+    "question_not_enabled": 403,
+    "question_timeout": 503,
 }
 
 PUBLIC_MESSAGES: dict[str, str] = {
     "not_found": "Không tìm thấy vụ mùa.",
+    "action_tier_disabled": "Giai đoạn thử nghiệm chỉ hỗ trợ câu hỏi giải thích số liệu; chưa có gợi ý hành động.",
     "unsupported_what_if_dimension": "Chỉ mô phỏng được thay đổi chế độ tưới nước.",
     "retrieval_unavailable": "Chưa tra cứu được tài liệu. Vui lòng thử lại.",
     "generation_unavailable": "Trợ lý chưa sẵn sàng cho loại câu hỏi này.",
     "tenant_isolation_violation": "Lỗi hệ thống.",
     "quota_exceeded": "Đã đạt giới hạn lượt hỏi trợ lý AI cho hôm nay. Vui lòng thử lại sau.",
+    "question_rate_limited": "Bạn đã hỏi quá nhiều câu trong thời gian ngắn. Vui lòng thử lại sau.",
+    "question_rate_limit_unavailable": "Trợ lý tạm thời chưa nhận câu hỏi. Vui lòng thử lại sau.",
+    "question_not_enabled": "Tính năng hỏi đáp đang thử nghiệm và chưa mở cho tài khoản này.",
+    "question_timeout": "Trợ lý chưa trả lời kịp. Vui lòng thử lại sau ít phút.",
 }
 _GROUNDING_MESSAGE = "Câu trả lời không vượt qua kiểm tra nguồn dẫn nên đã bị chặn. Vui lòng thử lại."
 
 
 class QuestionRefused(Exception):
-    """What the route turns into the Core V1 error envelope. Carries no internal detail."""
+    """What the route turns into the Core V1 error envelope. Carries no internal detail;
+    `headers` is only ever Retry-After (seconds) for `question_rate_limited`."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, headers: Mapping[str, str] | None = None) -> None:
         super().__init__(code)
         self.status, self.code, self.message = status, code, message
+        self.headers = dict(headers or {})
 
 
 def respond(service: RagQuestionService, **kwargs: Any) -> dict[str, Any]:
     """`service.answer`, with every RAG refusal mapped to `QuestionRefused` (§15)."""
     try:
         return service.answer(**kwargs)
+    except QuestionRateLimited as exc:
+        raise QuestionRefused(*http_error(exc), headers={"Retry-After": str(exc.retry_after_seconds)}) from exc
     except RagError as exc:
         raise QuestionRefused(*http_error(exc)) from exc
 
 
-def build_question_service(*, carbon_service: Any, write_gate: WriteGate | None) -> RagQuestionService:
-    """Composition-root factory: provider and retrieval cutoff from server-side env only."""
+def build_question_service(*, carbon_service: Any, write_gate: WriteGate | None,
+                           rate_limiter: question_rate_limit.QuestionRateLimiter | None = None,
+                           allowed_user_ids: frozenset[str] | None = None) -> RagQuestionService:
+    """Composition-root factory: tier, provider and retrieval cutoff from server-side env only.
+
+    READ-only unless `RAG_QA_ACTION_TIER_ENABLED=true`: then no provider setting is even
+    read, so a stray `RAG_LLM_PROVIDER` or API key cannot make a model reachable.
+    `rate_limiter` is always passed by main.py (`build_question_rate_limiter`); tests may omit it.
+    `allowed_user_ids` is always passed by main.py (`pilot_cohort_from_env()`, closed when unset);
+    `None` (tests, or the explicit "*") means no cohort restriction."""
+    raw = (os.environ.get("RAG_RETRIEVAL_MIN_FUSED_SCORE") or "").strip()
+    retrieval = RetrievalSettings(min_fused_score=float(raw)) if raw else RetrievalSettings()
+    if not action_tier_enabled_from_env():
+        logger.info("rag_question_service tier=read_only provider=not_loaded")
+        return RagQuestionService(carbon_service=carbon_service, retrieval=retrieval, write_gate=write_gate,
+                                  action_tier_enabled=False, rate_limiter=rate_limiter,
+                                  allowed_user_ids=allowed_user_ids)
+
     from infrastructure.llm_client import build_llm_client, load_llm_settings
     from infrastructure.llm_quota import build_quota_gate, load_quota_policy
 
-    raw = (os.environ.get("RAG_RETRIEVAL_MIN_FUSED_SCORE") or "").strip()
-    retrieval = RetrievalSettings(min_fused_score=float(raw)) if raw else RetrievalSettings()
     settings = load_llm_settings()
+    logger.info("rag_question_service tier=read_and_action provider_configured=%s", settings is not None)
+    logger.warning("rag_alert action_tier_enabled provider_configured=%s", settings is not None)
     return RagQuestionService(carbon_service=carbon_service, llm_client=build_llm_client(settings),
                               retrieval=retrieval, write_gate=write_gate,
-                              quota=build_quota_gate(load_quota_policy(), settings))
+                              quota=build_quota_gate(load_quota_policy(), settings), rate_limiter=rate_limiter,
+                              allowed_user_ids=allowed_user_ids)
 
 
 def http_error(exc: RagError) -> tuple[int, str, str]:
