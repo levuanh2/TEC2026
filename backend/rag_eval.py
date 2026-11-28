@@ -218,6 +218,19 @@ def ndcg_at(o: QueryOutcome, k: int) -> float | None:
     return dcg / idcg if idcg else None
 
 
+def cap_to_top_k(report: dict[str, Any], top_k: int) -> dict[str, Any]:
+    """A run that retrieved at most `top_k` chunks cannot measure a cut-off above it: every `<metric>@k` with
+    k > top_k becomes None (listed in `capped_by_top_k`) instead of a silently capped number (#109 review F3)."""
+    capped = []
+    for key in list(report):
+        name, sep, cut = key.rpartition("@")
+        if sep and name and cut.isdigit() and int(cut) > top_k:
+            report[key] = None
+            capped.append(key)
+    report["capped_by_top_k"] = sorted(capped)
+    return report
+
+
 def _mean(values: Iterable[float | None]) -> float | None:
     xs = [v for v in values if v is not None]
     return sum(xs) / len(xs) if xs else None

@@ -167,6 +167,17 @@ def test_runner_default_top_k_covers_every_metric_cutoff():
     assert build_parser().parse_args(["--set", "x", "--season-id", "s", "--top-k", "8"]).top_k == 8
 
 
+def test_a_run_limited_to_top_k_reports_no_cutoff_above_it(tmp_path):
+    # re-review F3 (partial): an explicit --top-k 8 still emitted precision@10 / recall@10 as numbers.
+    from rag_eval import cap_to_top_k
+    queries = load_eval_set(_write(tmp_path, [_q("p1")]))
+    report = cap_to_top_k(score(queries, [judge(queries[0], [_chunk()] * 8, 1.0)]), 8)
+    for key in ("precision@10", "recall@10", "f1@10", "ndcg@10", "mrr@10"):
+        assert report[key] is None and key in report["capped_by_top_k"]
+    assert report["precision@5"] == 1.0 and report["recall@8"] == 1.0 and report["hit@8"]["count"] == 1
+    assert cap_to_top_k(score(queries, [judge(queries[0], [_chunk()], 1.0)]), 10)["capped_by_top_k"] == []
+
+
 def test_ndcg_assignment_is_optimal_not_greedy():
     # re-review N3: greedily, label A took rank 1 (A > A.1) and A > A.1 then had nothing left: ndcg@2 < 1.
     sub = Label("s", "d", "A > A.1")

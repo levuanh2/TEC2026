@@ -143,6 +143,9 @@ bge-reranker-v2-m3. All four have permissive licences per their cards.
   version is a mismatch), citation accuracy (provenance + the judge accepted the chunk as support), hallucinated /
   source-mismatch / unapproved / version-mismatch rates, groundedness, unsupported-claim rate per claim and per answer;
   unjudged, blank-judge or duplicate answers are refused. Abstention accuracy is not computed here.
+- Runner (`scripts/eval_retrieval.py`): default `--top-k` 10; a smaller explicit top-k turns every cut-off above it
+  into `null` (`capped_by_top_k`); every report carries `config.set_sha256` and `label_status` (set id + hash when
+  official). The legacy `per_query.expected_found` field counts the top 8 (`HIT_KS[-1]`), as before.
 - Tests: `tests/test_rag_eval_framework.py` (toy rankings; arithmetic and refusal rules only).
 - Next: a runner that feeds the real lexical RPC on a LOCAL stack with the local corpus ingested (`ingest_knowledge.py`,
   local only), then the same queries through dense/hybrid once D-C4 allows a model.
