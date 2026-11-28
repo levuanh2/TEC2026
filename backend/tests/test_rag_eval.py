@@ -178,6 +178,21 @@ def test_a_run_limited_to_top_k_reports_no_cutoff_above_it(tmp_path):
     assert cap_to_top_k(score(queries, [judge(queries[0], [_chunk()], 1.0)]), 10)["capped_by_top_k"] == []
 
 
+def test_out_of_scope_questions_are_a_separate_abstention_set(tmp_path):
+    # Round 14 protocol: OUT_OF_SCOPE belongs to the abstention benchmark, not to a positive retrieval set.
+    oos = _q("o1", negative=True, category="out_of_scope")
+    with pytest.raises(EvalSetError):
+        load_eval_set(_write(tmp_path, [_q("p1"), oos]))
+    with pytest.raises(EvalSetError):  # an out-of-scope question is always a negative
+        load_eval_set(_write(tmp_path, [_q("o2", category="out_of_scope")]))
+    abstention = load_eval_set(_write(tmp_path, [oos, _q("o3", negative=True, category="out_of_scope")]))
+    report = score(abstention, [judge(abstention[0], [], 1.0), judge(abstention[1], [_chunk()], 1.0)])
+    assert report["positives"] == 0 and report["negative_fpr"] == {"count": 1, "of": 2, "rate": 0.5}
+    assert report["precision@5"] is None and report["mrr@10"] is None  # no retrieval score from refusal probes
+    # an in-corpus negative may still sit with positives (V1 plan)
+    assert len(load_eval_set(_write(tmp_path, [_q("p2"), _q("n1", negative=True, category="negative")]))) == 2
+
+
 def test_a_duplicated_chunk_counts_once():
     # Round 13 edge case: the same chunk_id twice must not double precision or fill a second label's rank.
     sub = Label("s", "d", "A > A.1")

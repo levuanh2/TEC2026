@@ -40,6 +40,8 @@ METRIC_KS = (1, 3, 5, 10)
 MRR_K = 10
 EXPECTED_GAIN, ACCEPTABLE_GAIN = 2, 1
 SPLITS = frozenset({"dev", "holdout", "fixture"})
+#: category of the abstention benchmark (aquaculture, livestock, non-agriculture, ...): never mixed with positives
+OUT_OF_SCOPE = "out_of_scope"
 
 
 class EvalSetError(ValueError):
@@ -116,6 +118,8 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
         if groups.setdefault(row["group"], row["split"]) != row["split"]:
             raise EvalSetError(f"{where}: group {row['group']!r} appears in two splits")
         negative = bool(row.get("negative", False))
+        if row["category"] == OUT_OF_SCOPE and not negative:
+            raise EvalSetError(f"{where}: an {OUT_OF_SCOPE} question is a negative (abstention) query")
         expected = _labels(row.get("expected", []), where)
         if negative and expected:
             raise EvalSetError(f"{where}: a negative query has no expected label")
@@ -126,6 +130,12 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
                                  int(row.get("set_version", 1))))
     if not queries:
         raise EvalSetError(f"{path.name}: empty")
+    # Protocol: OUT_OF_SCOPE questions form their own abstention benchmark. A positive retrieval set may hold
+    # in-corpus negatives (e.g. a question about a crop the corpus does not cover), never out-of-scope ones,
+    # so a refusal score is never averaged into, or hidden by, retrieval scores.
+    if any(q.category == OUT_OF_SCOPE for q in queries) and any(not q.negative for q in queries):
+        raise EvalSetError(f"{path.name}: {OUT_OF_SCOPE} questions belong to the separate abstention set, "
+                           "not to a set with positive retrieval queries")
     return queries
 
 
