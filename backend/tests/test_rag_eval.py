@@ -159,7 +159,22 @@ def test_ndcg_never_exceeds_one_when_two_labels_match_the_same_chunk():
 
 def test_runner_default_top_k_covers_every_metric_cutoff():
     # #109 review F3: a default of 8 silently capped precision@10 at 0.8 and made recall@10 == recall@8.
-    from rag_eval import METRIC_KS, RECALL_KS, MRR_K
-    source = (Path(__file__).resolve().parent.parent / "scripts" / "eval_retrieval.py").read_text(encoding="utf-8")
-    assert 'parser.add_argument("--top-k", type=int, default=max(METRIC_KS))' in source
-    assert max(METRIC_KS) >= max(RECALL_KS) and max(METRIC_KS) >= MRR_K
+    # (re-review N5: checked through the real argument parser, not the source text)
+    from rag_eval import METRIC_KS, MRR_K, RECALL_KS
+    from scripts.eval_retrieval import build_parser
+    args = build_parser().parse_args(["--set", "x.jsonl", "--season-id", "s"])
+    assert args.top_k >= max(METRIC_KS) and args.top_k >= max(RECALL_KS) and args.top_k >= MRR_K
+    assert build_parser().parse_args(["--set", "x", "--season-id", "s", "--top-k", "8"]).top_k == 8
+
+
+def test_ndcg_assignment_is_optimal_not_greedy():
+    # re-review N3: greedily, label A took rank 1 (A > A.1) and A > A.1 then had nothing left: ndcg@2 < 1.
+    sub = Label("s", "d", "A > A.1")
+    o = judge(EvalQuery("n3", "dev", "n3", "concept", "explain", "q", False, (A, sub)),
+              [_chunk("A > A.1"), _chunk("A")], 1.0)
+    assert ndcg_at(o, 2) == pytest.approx(1.0)
+    assert ndcg_at(o, 1) == pytest.approx(1.0)  # one label at rank 1 is the ideal for k = 1
+    # an acceptable label must not take the only rank an expected label can use
+    o2 = judge(EvalQuery("n3b", "dev", "n3b", "concept", "explain", "q", False, (sub,), (A,)),
+               [_chunk("A > A.1"), _chunk("Z")], 1.0)
+    assert ndcg_at(o2, 2) == pytest.approx(2 / (2 + 1 / math.log2(3)))

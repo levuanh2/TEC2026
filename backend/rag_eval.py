@@ -12,8 +12,8 @@ mean of the per-query value (docs/rag/RAG_V15_SCIENTIFIC_EVAL.md):
 * f1@k = per-query harmonic mean of precision@k and recall@k (0 when both are 0);
 * ndcg@k = DCG / ideal DCG with graded gains (expected 2, acceptable 1), each label credited ONCE at
   its first matching rank, so several chunks of one section do not inflate it, and each retrieved rank
-  credits at most ONE label (expected labels first), so a section label and its subsection label matching
-  the same chunk cannot push nDCG above 1;
+  credits at most ONE label (the assignment with the highest DCG), so a section label and its subsection
+  label matching the same chunk cannot push nDCG above 1;
 * hit@k and mrr@10 as before (first relevant rank).
 The runner must retrieve at least max(METRIC_KS) chunks for the @10 values to mean anything.
 
@@ -134,10 +134,11 @@ class QueryOutcome:
     relevant_ranks: tuple[int, ...] = ()
     expected_first_ranks: tuple[int | None, ...] = ()
     acceptable_first_ranks: tuple[int | None, ...] = ()
-    #: nDCG gain ranks: each retrieved rank credited to at most ONE label (expected first), so two labels that
-    #: match the same chunk (a section and its subsection) cannot push nDCG above 1
-    gain_expected_ranks: tuple[int | None, ...] = ()
-    gain_acceptable_ranks: tuple[int | None, ...] = ()
+    #: nDCG: every rank each label (expected, then acceptable) matches, and the label's gain. `ndcg_at` gives each
+    #: retrieved rank to at most ONE label, choosing the assignment with the highest DCG (not greedily), so two
+    #: labels that match the same chunk cannot push nDCG above 1 and label order cannot drop a match
+    label_match_ranks: tuple[tuple[int, ...], ...] = ()
+    label_gains: tuple[int, ...] = ()
 
 
 def judge(query: EvalQuery, ranked: Sequence[Mapping[str, Any]], latency_ms: float) -> QueryOutcome:
@@ -151,25 +152,16 @@ def judge(query: EvalQuery, ranked: Sequence[Mapping[str, Any]], latency_ms: flo
         return tuple(next((rank for rank, chunk in enumerate(ranked, 1) if label.matches(chunk)), None)
                      for label in group)
 
-    used: set[int] = set()
-
-    def exclusive_ranks(group: tuple[Label, ...]) -> tuple[int | None, ...]:
-        out = []
-        for label in group:
-            rank = next((r for r, chunk in enumerate(ranked, 1) if r not in used and label.matches(chunk)), None)
-            if rank is not None:
-                used.add(rank)
-            out.append(rank)
-        return tuple(out)
-
-    gain_expected = exclusive_ranks(query.expected)
-    gain_acceptable = exclusive_ranks(query.acceptable)
+    graded = ([(label, EXPECTED_GAIN) for label in query.expected]
+              + [(label, ACCEPTABLE_GAIN) for label in query.acceptable])
+    match_ranks = tuple(tuple(r for r, chunk in enumerate(ranked, 1) if label.matches(chunk)) for label, _ in graded)
+    gains = tuple(gain for _, gain in graded)
     top = [{"rank": rank, "source_id": c.get("source_id"), "document_id": c.get("document_id"),
             "section": c.get("section"), "chunk_id": c.get("chunk_id"), "score": c.get("score")}
            for rank, c in enumerate(ranked[:MRR_K], 1)]
     return QueryOutcome(query.id, query.category, query.negative, len(ranked), first, found,
                         len(query.expected), latency_ms, top, relevant, first_ranks(query.expected),
-                        first_ranks(query.acceptable), gain_expected, gain_acceptable)
+                        first_ranks(query.acceptable), match_ranks, gains)
 
 
 def precision_at(o: QueryOutcome, k: int) -> float:
@@ -189,13 +181,39 @@ def f1_at(o: QueryOutcome, k: int) -> float | None:
     return 0.0 if p + r == 0 else 2 * p * r / (p + r)
 
 
+#: exact assignment search is over the matched ranks within k; more than this is not a realistic label set
+MAX_MATCHED_RANKS = 20
+
+
+def _best_dcg(o: QueryOutcome, k: int) -> float:
+    """Highest DCG@k over assignments of distinct ranks to labels (each label at most one rank, each rank at
+    most one label). Exact: dynamic programming over labels with the set of used ranks as the state."""
+    ranks = sorted({r for rs in o.label_match_ranks for r in rs if r <= k})
+    if len(ranks) > MAX_MATCHED_RANKS:
+        raise EvalSetError(f"{o.id}: {len(ranks)} matched ranks within k={k}; nDCG assignment is capped at "
+                           f"{MAX_MATCHED_RANKS}")
+    bit = {r: 1 << i for i, r in enumerate(ranks)}
+    best: dict[int, float] = {0: 0.0}
+    for rs, gain in zip(o.label_match_ranks, o.label_gains):
+        nxt = dict(best)  # this label gets no rank
+        for used, value in best.items():
+            for r in rs:
+                if r > k:
+                    break
+                if used & bit[r]:
+                    continue
+                candidate = value + gain / math.log2(r + 1)
+                if candidate > nxt.get(used | bit[r], -1.0):
+                    nxt[used | bit[r]] = candidate
+        best = nxt
+    return max(best.values())
+
+
 def ndcg_at(o: QueryOutcome, k: int) -> float | None:
-    gains = ([(rank, EXPECTED_GAIN) for rank in o.gain_expected_ranks]
-             + [(rank, ACCEPTABLE_GAIN) for rank in o.gain_acceptable_ranks])
-    if not gains:
+    if not o.label_gains:
         return None
-    dcg = sum(g / math.log2(rank + 1) for rank, g in gains if rank is not None and rank <= k)
-    ideal = sorted((g for _, g in gains), reverse=True)[:k]
+    dcg = _best_dcg(o, k)
+    ideal = sorted(o.label_gains, reverse=True)[:k]
     idcg = sum(g / math.log2(i + 2) for i, g in enumerate(ideal))
     return dcg / idcg if idcg else None
 

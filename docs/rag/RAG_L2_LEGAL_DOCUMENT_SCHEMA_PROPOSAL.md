@@ -52,13 +52,17 @@ alter table public.knowledge_document_amendments enable row level security;
 create view public.knowledge_document_legal_state with (security_invoker = true) as
 select d.id,
        case
+         -- only an APPROVED successor already in force supersedes (a future one leaves d in force until then)
          when exists (select 1 from public.knowledge_documents s
-                       where s.supersedes_document_pk = d.id and s.status = 'approved') then 'superseded'
+                       where s.supersedes_document_pk = d.id and s.status = 'approved'
+                         and (s.effective_from is null or s.effective_from <= current_date)) then 'superseded'
          when d.effective_to is not null and d.effective_to < current_date then 'expired'
          when d.effective_from is not null and d.effective_from > current_date then 'not_yet_in_force'
+         -- only an APPROVED amending document in force changes d (a draft / rejected one must not hide sections)
          when exists (select 1 from public.knowledge_document_amendments a
-                       where a.amended_document_pk = d.id and a.effective_from <= current_date)
-           then 'in_force_partially_amended'
+                        join public.knowledge_documents am on am.id = a.amending_document_pk
+                       where a.amended_document_pk = d.id and a.effective_from <= current_date
+                         and am.status = 'approved') then 'in_force_partially_amended'
          else 'in_force'
        end as legal_state
   from public.knowledge_documents d;
@@ -73,7 +77,8 @@ select d.id,
 
 ## 4. Tests required before any migration
 1. A superseded / expired / future version is not retrieved and not citable (existing M3 tests + the view).
-2. A partly amended document: amended sections excluded, others admitted, label shown.
+2. A partly amended document: amended sections excluded, others admitted, label shown; a draft, rejected or
+   not-yet-effective amending / superseding document changes nothing (#109 re-review N1).
 3. Amendment rows are frozen with the version under expert review (M2 hash) and cannot be written directly.
 4. RLS: a tenant cannot see amendments of another tenant's documents; anon reads nothing.
 5. Upgrade test from a seeded base (`migration_upgrade.sh`): existing rows unchanged, new columns null.

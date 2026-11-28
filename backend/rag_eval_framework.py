@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -85,14 +86,17 @@ def load_provenance(path: Path) -> dict[str, LabelProvenance]:
         status = row.get("label_status", DRAFT)
         if status not in LABEL_STATUSES:
             raise EvalSetError(f"{where}: unknown label_status {status!r}")
-        raw_validators = row.get("validated_by") or []
+        raw_validators = row.get("validated_by")
+        raw_validators = [] if raw_validators is None else raw_validators
         if not isinstance(raw_validators, list):
             raise EvalSetError(f"{where}: validated_by must be a list of names")
         validators = tuple(dict.fromkeys(v.strip() for v in raw_validators if _text(v)))
         set_id, validated_at = _text(row.get("label_set_id")), _text(row.get("validated_at"))
         kappa = row.get("agreement_kappa")
-        if kappa is not None and (isinstance(kappa, bool) or not isinstance(kappa, (int, float))):
-            raise EvalSetError(f"{where}: agreement_kappa must be a number")
+        if kappa is not None and (isinstance(kappa, bool) or not isinstance(kappa, (int, float))
+                                  or not math.isfinite(kappa) or not -1.0 <= kappa <= 1.0):
+            # NaN (e.g. zero-variance grades) compares False with everything and would pass `< MIN_KAPPA`
+            raise EvalSetError(f"{where}: agreement_kappa must be a finite number in [-1, 1]")
         if status == VALIDATED:
             if len(validators) < MIN_VALIDATORS or not set_id or not validated_at:
                 raise EvalSetError(f"{where}: expert_validated needs {MIN_VALIDATORS} distinct validated_by names, "

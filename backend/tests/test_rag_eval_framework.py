@@ -75,6 +75,10 @@ def test_malformed_provenance_is_refused_not_coerced(tmp_path):
         {**VALID, "agreement_kappa": 0.59},                     # below the §D4 threshold
         {**VALID, "agreement_kappa": "0.8"},
         {**VALID, "agreement_kappa": True},
+        {**VALID, "agreement_kappa": float("nan")},             # re-review N2: NaN < 0.6 is False
+        {**VALID, "agreement_kappa": 1.5},                      # outside [-1, 1]
+        {"validated_by": ""},                                    # re-review N4: a falsy non-list on a draft row
+        {"validated_by": 0},
     ]
     for extra in bad_rows:
         with pytest.raises(EvalSetError):

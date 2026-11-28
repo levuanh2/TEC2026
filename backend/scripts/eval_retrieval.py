@@ -51,7 +51,7 @@ def evaluate(*, reader, season_id: str, set_path: Path, min_fused_score: float, 
     return report
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--set", type=Path, required=True)
     parser.add_argument("--season-id", required=True)
@@ -59,7 +59,11 @@ def main(argv: list[str] | None = None) -> int:
     # The @10 metrics need at least max(METRIC_KS) chunks (rag_eval.py); fewer would cap precision@10 silently.
     parser.add_argument("--top-k", type=int, default=max(METRIC_KS))
     parser.add_argument("--out", type=Path)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     token = (os.environ.get("EVAL_ACCESS_TOKEN") or "").strip()
     if not token:
         print("EVAL_ACCESS_TOKEN is not set", file=sys.stderr)
