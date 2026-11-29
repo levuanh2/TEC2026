@@ -7,7 +7,7 @@ docs/rag/RAG_V1_RETRIEVAL_EVAL_PLAN.md §5. One split per run; HOLDOUT is scored
 
   EVAL_ACCESS_TOKEN=<JWT of a user who can read the season> \\
   python backend/scripts/eval_retrieval.py --set backend/tests/fixtures/rag_eval/<set>.jsonl \\
-      --season-id <uuid> --min-fused-score 0.0 --top-k 8 --out report.json
+      --season-id <uuid> --min-fused-score 0.0 --top-k 10 --out report.json
 
 The token is read from the environment only and never written to the report.
 Exit 0 = evaluated, 2 = usage / configuration error.
@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from infrastructure.config import load_settings  # noqa: E402
 from infrastructure.read_repo import SupabaseReadRepository  # noqa: E402
 from rag_application import RagEvidenceService, RetrievalSettings  # noqa: E402
-from rag_eval import EvalSetError, judge, load_eval_set, score  # noqa: E402
+from rag_eval import METRIC_KS, EvalSetError, cap_to_top_k, judge, load_eval_set, score  # noqa: E402
+from rag_eval_framework import file_sha256, label_status, load_provenance  # noqa: E402
 from recommendation.rag import RagIntent  # noqa: E402
 
 
@@ -41,24 +42,34 @@ def evaluate(*, reader, season_id: str, set_path: Path, min_fused_score: float, 
         result = service.evidence(reader=reader, crop_season_id=season_id, question=query.question,
                                   intent=RagIntent.EVIDENCE, top_k=top_k)
         elapsed = (time.perf_counter() - started) * 1000
-        ranked = [{"source_id": c.source_id, "document_id": c.document_id, "section": c.section,
-                   "chunk_id": c.chunk_id, "score": c.metadata.get("fused_score")} for c in result.evidence]
+        ranked = [{"source_id": c.source_id, "document_id": c.document_id, "document_version": c.document_version,
+                   "section": c.section, "chunk_id": c.chunk_id, "score": c.metadata.get("fused_score")}
+                  for c in result.evidence]
         outcomes.append(judge(query, ranked, elapsed))
-    report = score(queries, outcomes)
+    report = cap_to_top_k(score(queries, outcomes), top_k)
+    # every score names the exact label file (ROUND11 §D4 step 6); official only if fully expert-validated
+    set_sha256 = file_sha256(set_path)
+    report["label_status"] = label_status(queries, load_provenance(set_path), set_sha256)
     report["config"] = {"method": "lexical", "rpc": "match_knowledge_chunks_lexical",
-                        "min_fused_score": min_fused_score, "top_k": top_k, "set": set_path.name}
+                        "min_fused_score": min_fused_score, "top_k": top_k, "set": set_path.name,
+                        "set_sha256": set_sha256}
     report["per_query"] = [o.__dict__ for o in outcomes]
     return report
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--set", type=Path, required=True)
     parser.add_argument("--season-id", required=True)
     parser.add_argument("--min-fused-score", type=float, default=0.0)
-    parser.add_argument("--top-k", type=int, default=8)
+    # The @10 metrics need at least max(METRIC_KS) chunks (rag_eval.py); fewer would cap precision@10 silently.
+    parser.add_argument("--top-k", type=int, default=max(METRIC_KS))
     parser.add_argument("--out", type=Path)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     token = (os.environ.get("EVAL_ACCESS_TOKEN") or "").strip()
     if not token:
         print("EVAL_ACCESS_TOKEN is not set", file=sys.stderr)
