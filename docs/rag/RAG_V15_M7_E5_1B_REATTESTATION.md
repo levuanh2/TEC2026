@@ -152,3 +152,37 @@ transactions.
   re-attestable. That is a follow-up.
 - **Decision E5.1-b-H:** apply to hosted only together with E5.1 + E5.2 + #108 (one batch), after E5.2-d (real
   reviewers + a real verifier key). **Not requested now.**
+
+## 9. agy review (2026-11-29) and what changed
+
+agy's read-only adversarial review (`.tmp/pr112-review/REPORT.md`) found no Critical or High issue and returned
+REQUEST_CHANGES. Each claim was re-checked against the code. Fixed in the follow-up commit:
+
+- **F1 (Medium):** the human-approved report's verification must now match that report's snapshot, extractor and
+  registry, and the claim rows **as stored now**. An edit of the reviewed claims after the approval disqualifies
+  the approval (tested).
+  - The prior key's current status is deliberately NOT required: a routine key rotation must not retire every
+    approval, and the new report needs a fresh verification by an active key.
+  - **Owner decision E5.1-b-K:** confirm this, or require an active prior key (then a rotation means D-REVIEW).
+- **F2 (Low):** the latest approval is tie-broken by `status_event_id`. Report ordering is left identical to E2's
+  `knowledge_integrity_current_report`: `recorded_at` is `clock_timestamp()`, and a different order would make the
+  full and indexed admission checks disagree.
+- **F3 (Low):** both owner functions now lock in the same order (pin row, version, source), so there is no deadlock.
+- **F4 (Low):** the source row is locked FOR SHARE. The recorded `verification_id` is filtered by the claim-set
+  digest, and its key is share-locked.
+- **F5 (Low):** content (document + source snapshot) and claims (count + digest) are checked in step 1, **before**
+  any request row or report is written (tested: report count unchanged).
+- **F6 (Low):** the rollback suffix has microseconds (`_rbYYMMDDHHMISSUS`), and the index names are shortened.
+
+Tests added for agy's gaps:
+
+- `content_changed` (source edited);
+- `claims_changed` (new extractor's set differs);
+- reviewed claims edited;
+- an empty claim set (0 → 0 is re-attestable);
+- findings in the current review refused before any report;
+- the direct `knowledge_chunks` read under a member JWT follows the re-attestation.
+
+28 DB tests. The knowledge/retrieval suites: 953 passed locally.
+
+Not added: a demo-version refusal test (condition 1 refuses `demo_unverified`; no demo fixture in this module).

@@ -333,7 +333,7 @@ drop trigger knowledge_reattestation_requests_pin_generation on private.knowledg
 
 do $$
 declare
-  v_suffix text := '_rb' || pg_catalog.to_char(pg_catalog.clock_timestamp() at time zone 'UTC', 'YYYYMMDDHH24MISS');
+  v_suffix text := '_rb' || pg_catalog.to_char(pg_catalog.clock_timestamp() at time zone 'UTC', 'YYMMDDHH24MISSUS');
   v_table text;
   v_rel record;
 begin

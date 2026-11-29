@@ -77,6 +77,20 @@ def approval_history(tx, doc):
     return tx.cur.fetchall()
 
 
+def record_rpc(tx, doc, findings="[]"):
+    """The owner RPC called directly with the pinned tuple (no Python extraction step)."""
+    tx.cur.execute("select extractor_version, review_version, registry_version, registry_digest"
+                   " from private.knowledge_integrity_policy")
+    ev, rv, regv, regd = tx.cur.fetchone()
+    tx.cur.execute("select private.knowledge_record_reattestation_report(%s, %s, %s, %s, %s, %s::jsonb, '[]',"
+                   " %s::jsonb)", (doc, ev, rv, regv, regd, findings, '["TEST FIXTURE limitation text"]'))
+
+
+def report_count(tx, doc):
+    tx.cur.execute("select count(*) from public.knowledge_integrity_reports where document_pk = %s", (doc,))
+    return tx.cur.fetchone()[0]
+
+
 def claim_count(tx, doc):
     tx.cur.execute("select count(*) from public.knowledge_claims where document_pk = %s and extractor_version = %s",
                    (doc, CLAIM_EXTRACTOR_VERSION))
@@ -207,26 +221,88 @@ def test_an_extractor_bump_with_an_unchanged_claim_set_is_re_attested(tx, m2, mo
 
 
 def test_a_claim_set_that_differs_from_the_reviewed_one_is_refused_as_claims_changed(tx, m2, monkeypatch):
-    """Modified (extractor): the set under the current extractor is not the one the expert reviewed. Simulated by an
-    owner edit of the REVIEWED (kn-claims-3) rows; a real extractor change produces the same difference."""
+    """Modified (extractor): approved under kn-claims-3; the kn-claims-4 claim set of the same text differs (simulated by
+    an owner edit of the NEW extractor's rows; the reviewed kn-claims-3 rows are untouched). Refused before any report."""
+    from infrastructure.knowledge_claims_repo import extract_document_claims
     doc, _, chunk = approve_under_kn3(tx, m2, monkeypatch, CLAIMED_TEXT)
     real_pin(tx)
+    extract_document_claims(PsycopgClaimStore(tx.cur.connection), str(doc))
     tx.cur.execute("alter table public.knowledge_claims disable trigger user")
-    tx.cur.execute("update public.knowledge_claims set stage = 'flowering' where id ="
-                   " (select min(id) from public.knowledge_claims where document_pk = %s and extractor_version <> %s)",
+    tx.cur.execute("update public.knowledge_claims set stage = 'flowering' where id = (select min(id) from"
+                   " public.knowledge_claims where document_pk = %s and extractor_version = %s)",
                    (doc, CLAIM_EXTRACTOR_VERSION))
     assert tx.cur.rowcount == 1
     tx.cur.execute("alter table public.knowledge_claims enable trigger user")
-    report = reattest_report(tx, doc)
-    m2.verify_report(report)
-    state, msg = refused(tx, lambda: tx.cur.execute(RECORD, (doc, JUSTIFICATION)))
+    reports = report_count(tx, doc)
+    # the Python helper would re-extract first and be refused by the claim store's own idempotency check; the owner
+    # RPC is called directly so the database's claims_changed check is what refuses
+    state, msg = refused(tx, record_rpc, tx, doc)
     assert state == CHECK_VIOLATION and "claims_changed" in msg, msg
+    assert report_count(tx, doc) == reports                          # nothing written (agy F5)
     assert problem(tx, doc) is not None and chunk not in retrieved(tx)
 
 
+def test_reviewed_claims_altered_after_the_approval_disqualify_the_approval(tx, m2, monkeypatch):
+    """The human-approved report's verification must still match the reviewed claim rows as stored now (agy F1)."""
+    doc, _, chunk = approve_under_kn3(tx, m2, monkeypatch, CLAIMED_TEXT)
+    real_pin(tx)
+    tx.cur.execute("alter table public.knowledge_claims disable trigger user")
+    tx.cur.execute("update public.knowledge_claims set stage = 'flowering' where id = (select min(id) from"
+                   " public.knowledge_claims where document_pk = %s and extractor_version <> %s)",
+                   (doc, CLAIM_EXTRACTOR_VERSION))
+    assert tx.cur.rowcount == 1
+    tx.cur.execute("alter table public.knowledge_claims enable trigger user")
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "no_generation_bound_human_approval" in msg, msg
+    assert chunk not in retrieved(tx)
+
+
+def test_a_changed_source_is_refused_as_content_changed_before_any_report(tx, m2):
+    doc, src, chunk = suspended_clean_doc(tx, m2)
+    tx.cur.execute("alter table public.knowledge_sources disable trigger user")
+    tx.cur.execute("update public.knowledge_sources set title = title || ' (TEST FIXTURE: edited)' where source_id = %s",
+                   (src,))
+    tx.cur.execute("alter table public.knowledge_sources enable trigger user")
+    reports = report_count(tx, doc)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "content_changed" in msg, msg
+    assert report_count(tx, doc) == reports and chunk not in retrieved(tx)
+
+
+def test_a_version_without_claims_is_compared_as_an_empty_set(tx, m2):
+    """0 -> 0 claims (no extracted claim in the text) is an unchanged claim set: re-attestable."""
+    doc, _, chunk = clean_doc(tx, m2)                                 # AWD_TEXT: no claim
+    assert claim_count(tx, doc) == 0
+    repin_same(tx)
+    reattest(tx, m2, doc)
+    assert problem(tx, doc) is None and chunk in retrieved(tx)
+
+
+def test_findings_in_the_current_review_are_refused_before_any_report(tx, m2):
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    reports = report_count(tx, doc)
+    finding = '[{"finding_type": "unresolved_claim", "claim_ids": [], "detail": "TEST FIXTURE"}]'
+    state, msg = refused(tx, record_rpc, tx, doc, finding)
+    assert state == CHECK_VIOLATION and "1 finding(s)" in msg, msg
+    assert report_count(tx, doc) == reports
+
+
+def test_the_direct_chunk_read_follows_the_re_attestation(tx, m2):
+    """#108: authenticated members read chunk text only of versions admitted now; a re-attestation admits it for this
+    generation, and the next pin change hides it again."""
+    sql = "select count(*) from public.knowledge_chunks where chunk_id = %s"
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    assert tx.as_user(tx.member, sql, (chunk,)) == ("ok", [(0,)])
+    reattest(tx, m2, doc)
+    assert tx.as_user(tx.member, sql, (chunk,)) == ("ok", [(1,)])
+    repin_same(tx)
+    assert tx.as_user(tx.member, sql, (chunk,)) == ("ok", [(0,)])
+
+
 def test_stored_claims_altered_after_the_approval_are_never_re_attested(tx, m2):
-    """Modified (storage): a stored claim of the CURRENT extractor no longer says what the unchanged text says. The
-    reviewed and current sets are the same rows, so only the independent verifier can see it, and it does."""
+    """Modified (storage): a stored claim no longer says what the unchanged text says. With the same extractor label the
+    reviewed and current rows are the same rows: the human-approved report's verification no longer matches them
+    (agy F1), and the independent verifier would not reproduce them either."""
     doc, _, chunk = suspended_clean_doc(tx, m2)
     tx.cur.execute("alter table public.knowledge_claims disable trigger user")
     tx.cur.execute("update public.knowledge_claims set stage = 'flowering' where id ="

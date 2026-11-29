@@ -38,7 +38,7 @@ create table private.knowledge_reattestation_requests (
   requested_at timestamptz not null default clock_timestamp(),
   session_user_name text not null default session_user
 );
-create index knowledge_reattestation_requests_document_idx
+create index knowledge_reatt_requests_doc_idx
   on private.knowledge_reattestation_requests (document_pk, requested_xact);
 
 create table private.knowledge_reattestations (
@@ -64,7 +64,7 @@ create table private.knowledge_reattestations (
   constraint knowledge_reattestations_justification_chk check (length(btrim(justification)) between 20 and 2000),
   constraint knowledge_reattestations_not_self check (prior_report_id <> report_id)
 );
-create index knowledge_reattestations_document_idx on private.knowledge_reattestations (document_pk, pin_generation);
+create index knowledge_reatt_doc_idx on private.knowledge_reattestations (document_pk, pin_generation);
 
 alter table private.knowledge_reattestation_requests enable row level security;
 alter table private.knowledge_reattestations enable row level security;
@@ -138,7 +138,7 @@ as $$
   with latest as (
     select a.* from public.knowledge_approval_records a
      where a.entity_type = 'document' and a.document_pk = p_document_pk
-     order by a.decided_at desc, a.recorded_xact desc
+     order by a.decided_at desc, a.recorded_xact desc, a.status_event_id desc
      limit 1
   )
   select a.id, a.review_id, r.id, r.report_sha256, r.pin_generation, r.extractor_version, r.document_snapshot_sha256,
@@ -150,9 +150,16 @@ as $$
       on r.id = x.report_id and r.report_sha256 = x.report_sha256 and r.document_pk = p_document_pk
    where a.decision = 'approve' and a.assurance = 'verified' and a.review_id is not null
      and a.pin_generation is not null and r.pin_generation = a.pin_generation
+     -- the reviewed report was reproduced in its own generation, for its own snapshot, extractor and registry, over
+     -- the claim rows AS STORED NOW (an edit of the reviewed claims after the approval disqualifies it). The key's
+     -- current status is NOT required: a routine key rotation must not retire every approval, and the new report
+     -- needs a fresh verification by an ACTIVE key anyway (owner decision E5.1-b-K)
      and exists (select 1 from public.knowledge_integrity_verifications v
                   where v.report_id = r.id and v.report_sha256 = r.report_sha256 and v.verdict = 'reproduced'
-                    and v.pin_generation = r.pin_generation)
+                    and v.pin_generation = r.pin_generation
+                    and v.document_snapshot_sha256 = r.document_snapshot_sha256
+                    and v.extractor_version = r.extractor_version and v.registry_digest = r.registry_digest
+                    and v.claim_set_digest = private.knowledge_claim_set_digest(p_document_pk, r.extractor_version))
      and not exists (select 1 from public.knowledge_integrity_verifications v
                       where v.report_id = r.id and v.verdict = 'mismatch')
    order by r.recorded_at desc, r.id desc
@@ -213,12 +220,33 @@ set search_path = ''
 as $$
 declare
   v_problem text;
+  v_prior record;
+  v_source text;
 begin
-  perform 1 from public.knowledge_documents d where d.id = p_document_pk for update;   -- serializes with approvals
+  -- lock order (both owner functions): pin row FOR SHARE, then the version FOR UPDATE, then its source FOR SHARE
+  perform 1 from private.knowledge_integrity_policy where singleton for share;
+  select d.source_id into v_source from public.knowledge_documents d where d.id = p_document_pk for update;
+  perform 1 from public.knowledge_sources s where s.source_id = v_source for share;
   v_problem := private.knowledge_reattestation_precondition_problem(p_document_pk);
   if v_problem is not null then
     raise exception 'E5.1-b: document % cannot be re-attested (%): a new version and an expert review are needed'
       ' (D-REVIEW)', p_document_pk, v_problem using errcode = '23514';
+  end if;
+  -- content and claims are compared BEFORE anything is written (the claims of p_extractor_version are stored by the
+  -- caller's extraction step, as for the ordinary report)
+  select * into v_prior from private.knowledge_reattestation_prior(p_document_pk);
+  if (v_prior.document_snapshot_sha256, v_prior.source_snapshot_sha256)
+     is distinct from (private.knowledge_snapshot_sha256(private.knowledge_document_snapshot(p_document_pk)),
+                       private.knowledge_snapshot_sha256(private.knowledge_source_snapshot(v_source))) then
+    raise exception 'E5.1-b: content_changed: the version or its source is not the one the expert reviewed'
+      using errcode = '23514';
+  end if;
+  if v_prior.claim_count <> (select count(*) from public.knowledge_claims c
+                              where c.document_pk = p_document_pk and c.extractor_version = p_extractor_version)
+     or private.knowledge_claim_set_digest(p_document_pk, p_extractor_version)
+        is distinct from private.knowledge_claim_set_digest(p_document_pk, v_prior.extractor_version) then
+    raise exception 'E5.1-b: claims_changed: the claim set under the current extractor is not the one the expert'
+      ' reviewed: a new version and an expert review are needed (D-REVIEW)' using errcode = '23514';
   end if;
   if pg_catalog.jsonb_typeof(coalesce(p_findings, 'null')) <> 'array' then
     raise exception 'a report has a findings array' using errcode = '22023';
@@ -254,6 +282,7 @@ declare
   v_verification bigint;
   v_digest text;
   v_id bigint;
+  v_source text;
 begin
   if p_justification is null or length(btrim(p_justification)) not between 20 and 2000 then
     raise exception 'a re-attestation states why (20-2000 characters)' using errcode = '22023';
@@ -263,7 +292,8 @@ begin
      or v_pin.generation is null then
     raise exception 'E5.1-b: the pin is not complete: nothing can be re-attested' using errcode = '42501';
   end if;
-  perform 1 from public.knowledge_documents d where d.id = p_document_pk for update;
+  select d.source_id into v_source from public.knowledge_documents d where d.id = p_document_pk for update;
+  perform 1 from public.knowledge_sources s where s.source_id = v_source for share;
   v_problem := private.knowledge_reattestation_precondition_problem(p_document_pk);
   if v_problem is not null then
     raise exception 'E5.1-b: document % cannot be re-attested (%)', p_document_pk, v_problem using errcode = '23514';
@@ -286,6 +316,7 @@ begin
   if v_problem is not null then
     raise exception 'E5.1-b: %', v_problem using errcode = '23514';
   end if;
+  v_digest := private.knowledge_claim_set_digest(p_document_pk, v_report.extractor_version);
   select v.id into v_verification
     from public.knowledge_integrity_verifications v
     join public.knowledge_integrity_verifier_keys k on k.key_id = v.key_id and k.status = 'active'
@@ -294,8 +325,10 @@ begin
      and v.extractor_version = v_pin.extractor_version and v.extractor_code_digest = v_pin.extractor_code_digest
      and v.registry_digest = v_pin.registry_digest and v.pin_generation = v_pin.generation
      and (v.signature_checked_in_db or v_pin.attestation_mode = 'offline_signature_audit')
+     and v.claim_set_digest = v_digest
    order by v.id desc
-   limit 1;
+   limit 1
+   for share of k;
   select * into v_prior from private.knowledge_reattestation_prior(p_document_pk);
   if v_prior.report_id = v_report.id or v_prior.pin_generation >= v_report.pin_generation then
     raise exception 'E5.1-b: the re-attestation report must be newer than the human-approved one' using errcode = '23514';
@@ -305,7 +338,6 @@ begin
     raise exception 'E5.1-b: content_changed: the version or its source is not the one the expert reviewed'
       using errcode = '23514';
   end if;
-  v_digest := private.knowledge_claim_set_digest(p_document_pk, v_report.extractor_version);
   if v_prior.claim_count <> v_report.claim_count
      or v_digest is distinct from private.knowledge_claim_set_digest(p_document_pk, v_prior.extractor_version) then
     raise exception 'E5.1-b: claims_changed: the claim set under the current extractor is not the one the expert'
