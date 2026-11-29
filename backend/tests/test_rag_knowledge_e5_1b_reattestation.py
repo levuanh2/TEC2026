@@ -573,3 +573,44 @@ def test_the_rollback_maps_retired_and_compromised_keys_to_revoked(tx, m2):
     assert "'retired'" not in tx.cur.fetchone()[0]
     tx.cur.execute(E5_1B_MIGRATION.read_text(encoding="utf-8"))      # re-apply: revoked stays revoked
     assert key_status(tx, old_id)[0] == "revoked"
+
+
+def test_revoked_keys_can_still_be_marked_compromised_and_unknown_keys_are_refused(tx, m2):
+    """agy round 3 gaps: revoked -> compromised is allowed (escalation); an unknown key id is refused."""
+    _, _, _, old_id = approved_with_default_key(tx, m2)
+    tx.cur.execute("select private.knowledge_revoke_verifier_key(%s, %s)", (old_id, "TEST FIXTURE: revoked"))
+    tx.cur.execute(SET_STATUS, (old_id, "compromised", "TEST FIXTURE: compromise confirmed"))
+    assert key_status(tx, old_id)[0] == "compromised"
+    state, _ = refused(tx, lambda: tx.cur.execute(SET_STATUS, ("no-such-key", "retired", "TEST FIXTURE reason")))
+    assert state == "P0002"
+
+
+def test_after_a_rollback_and_re_apply_a_formerly_retired_key_is_no_baseline(tx, m2):
+    """Rollback maps retired -> revoked (fail closed); after the re-apply the version needs D-REVIEW."""
+    doc, _, chunk, old_id = approved_with_default_key(tx, m2)
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: rotation"))
+    tx.cur.execute(_without_tx_control(E5_1B_ROLLBACK))
+    tx.cur.execute("select to_regprocedure('private.knowledge_set_verifier_key_status(text,text,text)') is null")
+    assert tx.cur.fetchone()[0] is True
+    tx.cur.execute(E5_1B_MIGRATION.read_text(encoding="utf-8"))
+    second_key(tx, m2)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "no_generation_bound_human_approval" in msg
+    assert chunk not in retrieved(tx)
+
+
+def test_two_consecutive_rotations_chain_to_the_original_human_approval(tx, m2):
+    doc, _, chunk, old_id = approved_with_default_key(tx, m2)
+    history = approval_history(tx, doc)
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: rotation 1"))
+    k2_id, k2 = second_key(tx, m2)
+    report = reattest_report(tx, doc)
+    verify_with(m2, report, k2_id, k2)
+    tx.cur.execute(RECORD, (doc, JUSTIFICATION))
+    tx.cur.execute(SET_STATUS, (k2_id, "retired", "TEST FIXTURE: rotation 2"))
+    assert problem(tx, doc) == "not_verified_under_current_pin"
+    k3_id, k3 = second_key(tx, m2)
+    report = reattest_report(tx, doc)
+    verify_with(m2, report, k3_id, k3)
+    tx.cur.execute(RECORD, (doc, JUSTIFICATION))
+    assert problem(tx, doc) is None and chunk in retrieved(tx) and approval_history(tx, doc) == history

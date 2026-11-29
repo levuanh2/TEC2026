@@ -408,6 +408,15 @@ begin
    limit 1
    for share of k;
   select * into v_prior from private.knowledge_reattestation_prior(p_document_pk);
+  -- E5.1-b-K (agy round 3): share-lock the baseline's key and re-check it is still trusted UNDER the lock, so a
+  -- concurrent retire -> compromised (which locks the key FOR UPDATE) serializes with this re-attestation
+  perform 1 from public.knowledge_integrity_verifications v
+    join public.knowledge_integrity_verifier_keys k on k.key_id = v.key_id and k.status in ('active', 'retired')
+   where v.report_id = v_prior.report_id and v.verdict = 'reproduced' and v.pin_generation = v_prior.pin_generation
+   for share of k;
+  if not found then
+    raise exception 'E5.1-b: the human-approved baseline is no longer signed by a trusted key' using errcode = '23514';
+  end if;
   -- the same generation is allowed (E5.1-b-K: a key rotation suspends a version without a pin change; it is
   -- re-attested under the new key in the same generation)
   if v_prior.report_id = v_report.id or v_prior.pin_generation > v_report.pin_generation then
