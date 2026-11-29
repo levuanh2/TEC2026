@@ -162,9 +162,17 @@ def _decide(baseline: Mapping[str, Any], candidate: Mapping[str, Any], primary: 
                        f"improvement {improvement:+.4f} < {MIN_IMPROVEMENT}")}
 
 
+def config_sha256(config: Mapping[str, Any]) -> str:
+    """Canonical hash of a retriever configuration (model revision, chunker, top-k, fusion, thresholds ...)."""
+    return hashlib.sha256(json.dumps(config, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+                          .encode("utf-8")).hexdigest()
+
+
 def compare_methods(queries: Sequence[EvalQuery], retrievers: Mapping[str, Retriever | None],
                     provenance: Mapping[str, LabelProvenance], *, set_sha256: str | None = None,
-                    baseline: str = "lexical", primary_metric: str = "mrr@10") -> dict[str, Any]:
+                    baseline: str = "lexical", primary_metric: str = "mrr@10",
+                    configs: Mapping[str, Mapping[str, Any]] | None = None,
+                    frozen_config_sha256: str | None = None) -> dict[str, Any]:
     """Every configured method on the same queries. `None` = not configured (e.g. dense without an
     approved embedding model): reported as `not_run`, never scored. A decision is made only on an
     official DEV label set with the baseline and at least one candidate scored; VALIDATION (protocol V2) chooses between
@@ -181,11 +189,19 @@ def compare_methods(queries: Sequence[EvalQuery], retrievers: Mapping[str, Retri
     configured = [n for n, r in retrievers.items() if r is not None]
     if splits == {"holdout"} and len(configured) > 1:
         raise EvalSetError("HOLDOUT scores the single frozen configuration once; pass one retriever")
+    frozen = None
+    if splits == {"holdout"} and configured:
+        # protocol V2: the holdout configuration is the one frozen on VALIDATION, named by its hash before the run
+        config = (configs or {}).get(configured[0])
+        if config is None or frozen_config_sha256 is None or config_sha256(config) != frozen_config_sha256:
+            raise EvalSetError("HOLDOUT needs the configuration frozen on VALIDATION: pass configs and its"
+                               " frozen_config_sha256 (they must match)")
+        frozen = frozen_config_sha256
     results: dict[str, Any] = {}
     for name, retriever in retrievers.items():
         results[name] = {"not_run": "retriever not configured"} if retriever is None else run_method(queries, retriever)
     scored = {n: r for n, r in results.items() if "not_run" not in r}
-    out = {**no_decision, "methods": results, "primary_metric": primary_metric}
+    out = {**no_decision, "methods": results, "primary_metric": primary_metric, "frozen_config_sha256": frozen}
     if not status["official"]:
         return {**out, "conclusion": "NO CONCLUSION: labels are not expert-validated (pipeline check only)"}
     if splits not in ({"dev"}, {"validation"}):

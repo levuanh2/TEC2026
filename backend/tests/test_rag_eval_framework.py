@@ -159,11 +159,17 @@ def test_a_category_losing_two_queries_blocks_the_candidate(tmp_path):
     assert out["decision"]["dense"]["replaces_baseline"] is False
 
 
+FROZEN = {"method": "lexical", "rpc": "match_knowledge_chunks_lexical", "top_k": 8}
+
+
 def test_holdout_scores_one_frozen_configuration_and_never_selects(tmp_path):
+    from rag_eval_framework import config_sha256
     queries, prov, sha = _official(tmp_path, split="holdout")
     with pytest.raises(EvalSetError):
         compare_methods(queries, {"lexical": good, "dense": bad}, prov, set_sha256=sha)
-    out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha)
+    out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha,
+                          configs={"lexical": FROZEN}, frozen_config_sha256=config_sha256(FROZEN))
+    assert out["frozen_config_sha256"] == config_sha256(FROZEN)
     assert out["decision"] is None and out["best_by_metric"] is None
     assert out["conclusion"].startswith("NO CONCLUSION: methods are chosen on DEV or VALIDATION only")
 
@@ -253,3 +259,14 @@ def test_unjudged_answers_are_refused_and_empty_inputs_give_no_rate():
     out = answer_metrics([_answer([])])
     assert out["citation_accuracy"]["rate"] is None and out["unsupported_claim_rate"]["rate"] is None
     assert out["answers_without_citation"] == ["q1"]
+
+
+def test_holdout_needs_the_configuration_frozen_on_validation(tmp_path):
+    """Round 16 D: a holdout run names the frozen configuration by hash; another configuration is refused."""
+    from rag_eval_framework import config_sha256
+    queries, prov, sha = _official(tmp_path, split="holdout")
+    for kwargs in ({}, {"configs": {"lexical": FROZEN}}, {"frozen_config_sha256": config_sha256(FROZEN)},
+                   {"configs": {"lexical": {**FROZEN, "top_k": 10}}, "frozen_config_sha256": config_sha256(FROZEN)}):
+        with pytest.raises(EvalSetError, match="frozen on VALIDATION"):
+            compare_methods(queries, {"lexical": good}, prov, set_sha256=sha, **kwargs)
+    assert config_sha256({"b": 1, "a": 2}) == config_sha256({"a": 2, "b": 1})

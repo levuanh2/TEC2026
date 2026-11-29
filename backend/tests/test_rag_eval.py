@@ -267,3 +267,37 @@ def test_validation_is_a_split_of_its_own_and_cannot_share_a_group_with_dev(tmp_
         load_eval_set(_write(tmp_path, [_q("a", group="g"), _q("b", group="g", split="validation")]))
     with pytest.raises(EvalSetError):
         load_eval_set(_write(tmp_path, [_q("a", split="valid")]))
+
+
+def test_the_same_question_cannot_appear_twice_under_another_id_or_group(tmp_path):
+    """Round 16 D: question leakage (case, whitespace and Unicode form ignored), across or within splits."""
+    dup = _q("b", group="g2", split="holdout")
+    dup["question"] = "  Q   A "                                     # _q("a") asks "q a"
+    with pytest.raises(EvalSetError, match="duplicates"):
+        load_eval_set(_write(tmp_path, [_q("a"), dup]))
+
+
+def test_unjudged_passages_are_reported_and_condensed_precision_drops_them(tmp_path):
+    row = _q("a")
+    row["judged_irrelevant"] = [{"source_id": "s", "document_id": "x"}]
+    query = load_eval_set(_write(tmp_path, [row]))[0]
+    ranked = [_chunk("A", chunk="c1"), _chunk(doc="x", chunk="c2"), _chunk(doc="never-judged", chunk="c3")]
+    outcome = judge(query, ranked, 1.0)
+    assert outcome.unjudged_ranks == (3,)
+    from rag_eval import condensed_precision_at, unjudged_at
+    assert unjudged_at(outcome, 3) == pytest.approx(1 / 3)
+    assert condensed_precision_at(outcome, 3) == pytest.approx(1 / 3)  # judged list (c1, c2): 1 relevant / k
+    assert condensed_precision_at(outcome, 1) == 1.0
+    report = score([query], [outcome])
+    assert report["unjudged@3"] == pytest.approx(1 / 3) and "condensed_precision@5" in report
+
+
+def test_the_runner_refuses_a_holdout_run_without_the_frozen_configuration(tmp_path):
+    """Round 16 D: no threshold / top-k tuning on HOLDOUT by re-running the runner with other options."""
+    from rag_eval_framework import config_sha256
+    from scripts.eval_retrieval import evaluate, run_config
+    path = _write(tmp_path, [_q("a", split="holdout")])
+    for frozen in (None, config_sha256(run_config(0.0, 8))):
+        with pytest.raises(EvalSetError, match="frozen-config-sha256"):
+            evaluate(reader=None, season_id="s", set_path=path, min_fused_score=0.2, top_k=10,
+                     frozen_config_sha256=frozen)

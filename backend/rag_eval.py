@@ -102,6 +102,10 @@ class EvalQuery:
     expected: tuple[Label, ...]
     acceptable: tuple[Label, ...] = ()
     set_version: int = 1
+    #: pooled passages an expert graded 0 (not relevant). Anything retrieved that matches neither a label nor this
+    #: list was NEVER JUDGED: it counts as not relevant in the main metrics (conservative) and is reported as
+    #: `unjudged@k`, with condensed precision (unjudged removed) next to it (protocol V2 section 4)
+    judged_irrelevant: tuple[Label, ...] = ()
 
 
 def _labels(rows: Any, where: str) -> tuple[Label, ...]:
@@ -119,8 +123,13 @@ def _labels(rows: Any, where: str) -> tuple[Label, ...]:
     return tuple(out)
 
 
+def _question_key(text: str) -> str:
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
 def load_eval_set(path: Path) -> list[EvalQuery]:
-    queries, seen, groups = [], set(), {}
+    queries, seen, groups, questions = [], set(), {}, {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
@@ -137,6 +146,11 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
         # Anti-leakage (eval plan §3): a topic group lives in exactly one split.
         if groups.setdefault(row["group"], row["split"]) != row["split"]:
             raise EvalSetError(f"{where}: group {row['group']!r} appears in two splits")
+        # Anti-leakage (protocol V2): the same question (case / whitespace / Unicode form ignored) never appears twice,
+        # under another id or group, in the same or another split
+        previous = questions.setdefault(_question_key(row["question"]), row["id"])
+        if previous != row["id"]:
+            raise EvalSetError(f"{where}: question duplicates {previous!r}")
         negative = bool(row.get("negative", False))
         expected = _labels(row.get("expected", []), where)
         if negative and expected:
@@ -145,7 +159,7 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
             raise EvalSetError(f"{where}: a positive query needs an expected label")
         queries.append(EvalQuery(row["id"], row["split"], row["group"], row["category"], row["intent"],
                                  row["question"], negative, expected, _labels(row.get("acceptable", []), where),
-                                 int(row.get("set_version", 1))))
+                                 int(row.get("set_version", 1)), _labels(row.get("judged_irrelevant", []), where)))
     if not queries:
         raise EvalSetError(f"{path.name}: empty")
     check_scope_separation(queries, path.name)
@@ -174,6 +188,8 @@ class QueryOutcome:
     label_gains: tuple[int, ...] = ()
     #: ranks whose chunk (source, document, version, section, chunk_id) already appeared higher in the list (kept in `returned`, never relevant again)
     duplicate_ranks: tuple[int, ...] = ()
+    #: distinct ranks whose chunk matches no label and no judged-irrelevant passage (never judged)
+    unjudged_ranks: tuple[int, ...] = ()
 
 
 def judge(query: EvalQuery, ranked: Sequence[Mapping[str, Any]], latency_ms: float) -> QueryOutcome:
@@ -206,13 +222,30 @@ def judge(query: EvalQuery, ranked: Sequence[Mapping[str, Any]], latency_ms: flo
     top = [{"rank": rank, "source_id": c.get("source_id"), "document_id": c.get("document_id"),
             "section": c.get("section"), "chunk_id": c.get("chunk_id"), "score": c.get("score")}
            for rank, c in enumerate(ranked[:MRR_K], 1)]
+    unjudged = tuple(rank for rank, chunk in distinct if chunk.get("chunk_id") is not None
+                     and not any(l.matches(chunk) for l in labels + query.judged_irrelevant))
     return QueryOutcome(query.id, query.category, query.negative, len(ranked), first, found,
                         len(query.expected), latency_ms, top, relevant, first_ranks(query.expected),
-                        first_ranks(query.acceptable), match_ranks, gains, tuple(duplicate_ranks))
+                        first_ranks(query.acceptable), match_ranks, gains, tuple(duplicate_ranks), unjudged)
 
 
 def precision_at(o: QueryOutcome, k: int) -> float:
     return sum(1 for rank in o.relevant_ranks if rank <= k) / k
+
+
+def unjudged_at(o: QueryOutcome, k: int) -> float:
+    """Share of the top k positions holding a passage nobody judged (a short list counts its empty slots as 0)."""
+    return sum(1 for rank in o.unjudged_ranks if rank <= k) / k
+
+
+def condensed_precision_at(o: QueryOutcome, k: int) -> float | None:
+    """Precision@k over the list with unjudged passages removed (Sakai's condensed list): judged ranks only."""
+    unjudged = set(o.unjudged_ranks)
+    judged = [rank for rank in range(1, o.returned + 1) if rank not in unjudged and rank not in o.duplicate_ranks]
+    if not judged:
+        return None
+    top = judged[:k]
+    return sum(1 for rank in top if rank in o.relevant_ranks) / k
 
 
 def recall_at(o: QueryOutcome, k: int) -> float | None:
@@ -311,6 +344,8 @@ def score(queries: Iterable[EvalQuery], outcomes: Iterable[QueryOutcome]) -> dic
         ranked_metrics[f"precision@{k}"] = _mean(precision_at(o, k) for o in positives)
         ranked_metrics[f"f1@{k}"] = _mean(f1_at(o, k) for o in positives)
         ranked_metrics[f"ndcg@{k}"] = _mean(ndcg_at(o, k) for o in positives)
+        ranked_metrics[f"unjudged@{k}"] = _mean(unjudged_at(o, k) for o in positives)
+        ranked_metrics[f"condensed_precision@{k}"] = _mean(condensed_precision_at(o, k) for o in positives)
     mrr = (sum(1 / o.first_rank for o in positives if o.first_rank and o.first_rank <= MRR_K) / len(positives)
            if positives else None)
     latencies = [o.latency_ms for o in outcomes]
