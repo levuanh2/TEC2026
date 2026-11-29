@@ -258,3 +258,12 @@ def test_ndcg_assignment_is_optimal_not_greedy():
     o2 = judge(EvalQuery("n3b", "dev", "n3b", "concept", "explain", "q", False, (sub,), (A,)),
                [_chunk("A > A.1"), _chunk("Z")], 1.0)
     assert ndcg_at(o2, 2) == pytest.approx(2 / (2 + 1 / math.log2(3)))
+
+
+def test_validation_is_a_split_of_its_own_and_cannot_share_a_group_with_dev(tmp_path):
+    queries = load_eval_set(_write(tmp_path, [_q("a", split="validation"), _q("b", split="validation")]))
+    assert {q.split for q in queries} == {"validation"}
+    with pytest.raises(EvalSetError):
+        load_eval_set(_write(tmp_path, [_q("a", group="g"), _q("b", group="g", split="validation")]))
+    with pytest.raises(EvalSetError):
+        load_eval_set(_write(tmp_path, [_q("a", split="valid")]))

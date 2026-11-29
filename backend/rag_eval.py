@@ -39,7 +39,8 @@ RECALL_KS = (1, 3, 5, 8, 10)
 METRIC_KS = (1, 3, 5, 10)
 MRR_K = 10
 EXPECTED_GAIN, ACCEPTABLE_GAIN = 2, 1
-SPLITS = frozenset({"dev", "holdout", "fixture"})
+#: protocol V2 (Round 15): dev = tuning, validation = choosing between tuned configurations, holdout = one final run
+SPLITS = frozenset({"dev", "validation", "holdout", "fixture"})
 #: category of the abstention benchmark (aquaculture, livestock, non-agriculture, ...): never mixed with positives
 OUT_OF_SCOPE = "out_of_scope"
 

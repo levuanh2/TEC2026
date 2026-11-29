@@ -167,8 +167,8 @@ def compare_methods(queries: Sequence[EvalQuery], retrievers: Mapping[str, Retri
                     baseline: str = "lexical", primary_metric: str = "mrr@10") -> dict[str, Any]:
     """Every configured method on the same queries. `None` = not configured (e.g. dense without an
     approved embedding model): reported as `not_run`, never scored. A decision is made only on an
-    official DEV label set with the baseline and at least one candidate scored; HOLDOUT scores the one
-    frozen configuration and nothing else."""
+    official DEV label set with the baseline and at least one candidate scored; VALIDATION (protocol V2) chooses between
+    configurations tuned on DEV, with the same rule; HOLDOUT scores the one frozen configuration and nothing else."""
     if primary_metric not in PRIMARY_METRICS:
         raise EvalSetError(f"primary_metric must be predeclared as one of {PRIMARY_METRICS}")
     queries = list(queries)
@@ -188,8 +188,9 @@ def compare_methods(queries: Sequence[EvalQuery], retrievers: Mapping[str, Retri
     out = {**no_decision, "methods": results, "primary_metric": primary_metric}
     if not status["official"]:
         return {**out, "conclusion": "NO CONCLUSION: labels are not expert-validated (pipeline check only)"}
-    if splits != {"dev"}:
-        return {**out, "conclusion": f"NO CONCLUSION: methods are chosen on DEV only (split {sorted(splits)})"}
+    if splits not in ({"dev"}, {"validation"}):
+        return {**out, "conclusion": "NO CONCLUSION: methods are chosen on DEV or VALIDATION only"
+                                     f" (split {sorted(splits)})"}
     if baseline not in scored or len(scored) < 2:
         return {**out, "conclusion": f"NO CONCLUSION: needs the baseline {baseline!r} and >= 1 candidate scored"}
     best: dict[str, list[str]] = {}

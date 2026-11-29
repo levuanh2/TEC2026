@@ -165,7 +165,20 @@ def test_holdout_scores_one_frozen_configuration_and_never_selects(tmp_path):
         compare_methods(queries, {"lexical": good, "dense": bad}, prov, set_sha256=sha)
     out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha)
     assert out["decision"] is None and out["best_by_metric"] is None
-    assert out["conclusion"].startswith("NO CONCLUSION: methods are chosen on DEV only")
+    assert out["conclusion"].startswith("NO CONCLUSION: methods are chosen on DEV or VALIDATION only")
+
+
+def test_validation_chooses_between_tuned_configurations_with_the_same_rule(tmp_path):
+    queries, prov, sha = _official(tmp_path, split="validation")
+    out = compare_methods(queries, {"lexical": bad, "dense": good}, prov, set_sha256=sha)
+    assert out["decision"]["dense"]["replaces_baseline"] is True and out["conclusion"].endswith("['dense']")
+
+
+def test_validation_labels_that_are_drafts_still_give_no_conclusion(tmp_path):
+    path = _write(tmp_path, [_row("q1", split="validation"), _row("q2", split="validation")])
+    out = compare_methods(load_eval_set(path), {"lexical": bad, "dense": good}, load_provenance(path),
+                          set_sha256=file_sha256(path))
+    assert out["decision"] is None and "not expert-validated" in out["conclusion"]
 
 
 def test_too_few_methods_or_no_queries_give_no_conclusion(tmp_path):
