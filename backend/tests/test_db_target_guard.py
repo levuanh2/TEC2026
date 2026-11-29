@@ -393,7 +393,8 @@ def test_a_bare_pytest_from_the_repository_root_loads_the_guard_first(tmp_path):
 def test_without_the_ini_plugin_the_early_probe_does_connect(tmp_path):
     """Control: with pytest.ini's `-p tests._db_target` overridden away, the same probe's attempts
     reach the (never-routed TEST-NET) targets -- so the zero-connect results above mean something."""
-    proc, calls, notes = _early_plugin_session(tmp_path, "PYTEST_PLUGINS", {}, "-o", "addopts=")
+    proc, calls, notes = _early_plugin_session(tmp_path, "PYTEST_PLUGINS",
+                                               {"AGRICARBON_UNORDERED_GUARD": "control-test-only"}, "-o", "addopts=")
     assert ["loaded"] in notes and ["psycopg", "RefusedTarget"] not in notes, notes
     assert ["psycopg.connect", "called"] in calls and ["socket", "192.0.2.1"] in calls, calls
 
@@ -411,3 +412,21 @@ def test_the_spy_itself_sees_connects(tmp_path):
                      "        pass\n", encoding="utf-8")
     proc, calls = _session(tmp_path, {}, str(probe), "--rootdir", str(tmp_path))
     assert ["socket", "192.0.2.1"] in calls, proc.stdout[-300:]
+
+
+# Round 16 QA guard incident: `-o addopts=""` dropped the ini plugin (first layer) in a local run.
+
+def test_overriding_the_ini_addopts_refuses_the_session(tmp_path):
+    """Without the ini-loaded guard plugin the session is refused (an unguarded run is never QA evidence)."""
+    proc, calls = _session(tmp_path, {}, PURE_TEST, "-o", "addopts=")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode != 0 and "is not valid QA evidence" in out, out[-800:]
+    assert calls == []
+
+
+def test_a_hosted_target_with_the_ini_addopts_overridden_still_refuses_before_any_connect(tmp_path):
+    """The second layer (tests/__init__.py) holds even when the first is dropped."""
+    proc, calls = _session(tmp_path, {**HOSTED_ENV, "AGRICARBON_UNORDERED_GUARD": "control-test-only"},
+                           "tests/test_rag_knowledge_storage.py", "-o", "addopts=")
+    assert proc.returncode != 0 and REFUSAL in proc.stdout + proc.stderr, (proc.stdout + proc.stderr)[-800:]
+    assert "secret-pw" not in proc.stdout + proc.stderr and calls == []
