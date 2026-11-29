@@ -109,8 +109,10 @@ def test_claims_adapter_only_reads_and_calls_the_two_recording_functions():
     source = CLAIMS_REPO.read_text(encoding="utf-8").lower()
     called = set(re.findall(r"private\.(knowledge_\w+)\(", source))
     # M7 E2: the integrity report recorder (operator path, append-only evidence; it never changes a status)
+    # M7 E5.1-b: the owner-only re-attestation report recorder (same arguments and evidence, never a status change)
     assert called == {"knowledge_record_claims", "knowledge_record_contradiction_candidates",
-                      "knowledge_document_evidence_state", "knowledge_record_integrity_report"}
+                      "knowledge_document_evidence_state", "knowledge_record_integrity_report",
+                      "knowledge_record_reattestation_report"}
     for banned in ("knowledge_transition", "knowledge_demo", "knowledge_expire", "status =", "disable trigger",
                    "session_replication_role", "set_config", "insert into", "update public", "delete from"):
         assert banned not in source, banned

@@ -120,13 +120,31 @@ def record_integrity_report(store: PsycopgClaimStore, document_pk: str, registry
     """M7 E2: extract and store the claims of one version (idempotent), run the deterministic offline review
     against `registry` and record the report through private.knowledge_record_integrity_report (operator
     role). Returns the report id. The database refuses a report that omits a stored claim."""
+    return _record_report(store, document_pk, registry, as_of, _RECORD_REPORT)
+
+
+def record_reattestation_report(store: PsycopgClaimStore, document_pk: str, registry: Any, *, as_of: Any) -> str:
+    """M7 E5.1-b (DATABASE OWNER session only): the same extraction and offline review, recorded for an APPROVED
+    version through private.knowledge_record_reattestation_report. The database refuses it unless the version has a
+    generation-bound human approval of a zero-finding report, is not admitted now, and the review finds nothing.
+    The independent verifier then reproduces it, and the owner records private.knowledge_record_reattestation."""
+    return _record_report(store, document_pk, registry, as_of, _RECORD_REATTESTATION_REPORT)
+
+
+_RECORD_REPORT = ("select private.knowledge_record_integrity_report(%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb,"
+                  " %s::jsonb)")
+_RECORD_REATTESTATION_REPORT = ("select private.knowledge_record_reattestation_report(%s, %s, %s, %s, %s, %s::jsonb,"
+                                " %s::jsonb, %s::jsonb)")
+
+
+def _record_report(store: PsycopgClaimStore, document_pk: str, registry: Any, as_of: Any, sql: str) -> str:
     from knowledge.integrity.report import report_payload
     from knowledge.integrity.review import review
 
     extract_document_claims(store, document_pk)
     payload = report_payload(review(store.chunk_sources(document_pk), registry=registry, as_of=as_of), registry)
     with store._conn.transaction(), store._conn.cursor() as cur:
-        cur.execute("select private.knowledge_record_integrity_report(%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)",
+        cur.execute(sql,
                     (document_pk, payload["extractor_version"], payload["review_version"], payload["registry_version"],
                      payload["registry_digest"], json.dumps(payload["findings"], ensure_ascii=False),
                      json.dumps(payload["supported"]), json.dumps(payload["limitations"], ensure_ascii=False)))

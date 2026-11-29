@@ -1,0 +1,367 @@
+"""RAG V1.5 M7 E5.1-b (migration 20261129090000): owner re-attestation of an UNCHANGED approved version after a
+re-pin, on the database.
+
+The rule under test: a re-attestation admits nothing the human expert did not already review. Same content (document
+and source snapshot), same claim set, zero findings before and after, a fresh independent verification in the current
+generation, a generation-bound human approval to chain to, the database owner only, admission for one generation only,
+and the approval history untouched.
+
+TEST ONLY: every text, identity, reviewer, disposition, approval and verifier key is a SYNTHETIC FIXTURE. Each test is
+one rolled-back transaction, except `test_a_re_attestation_and_a_pin_change_serialize_on_the_pin_row`, which opens a
+second session that only takes (and releases) a lock: nothing is committed. Skipped without SUPABASE_DB_URL.
+dev3-01 stays OPEN; nothing here is a scientific approval. LOCAL/CI ONLY, BLOCKED FOR HOSTED.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import date
+
+import pytest
+
+from infrastructure.knowledge_claims_repo import PsycopgClaimStore, record_reattestation_report
+from knowledge.integrity.claims import CLAIM_EXTRACTOR_VERSION
+from tests import knowledge_status_paths as paths
+from tests.test_rag_knowledge_kn_claims_4_transition import pin
+from tests.test_rag_knowledge_m2_approval import as_role, m2  # noqa: F401
+from tests.test_rag_knowledge_m7_e5_1_pin_admission import (SPELLED_ZERO_POISON, approve_now, approve_under_kn3,
+                                                             problem, real_pin, status_for)
+from tests.test_rag_knowledge_m7_e5_2_pin_generation import clean_doc, current_tuple, gen, repin_same, retrieved
+from tests.test_rag_knowledge_m7_e5_answer_time import AWD_TEXT, EQ_DOC, ask
+from tests.test_rag_knowledge_status_events import ROOT, _without_tx_control
+from tests.test_rag_knowledge_storage import CHECK_VIOLATION, PERMISSION_DENIED, psycopg, pytestmark, tx  # noqa: F401
+
+__all__ = ["pytestmark", "tx", "m2"]
+
+E5_1B_MIGRATION = ROOT / "supabase/migrations/20261129090000_knowledge_reattestation_e5_1b.sql"
+E5_1B_ROLLBACK = ROOT / "supabase/rollbacks/20261129090000_knowledge_reattestation_e5_1b.down.sql"
+JUSTIFICATION = "TEST FIXTURE: re-pin without extraction change; claim set and text unchanged"
+RECORD = "select private.knowledge_record_reattestation(%s, %s)"
+#: one extracted claim (a growth stage) and no finding under kn-claims-4 and kn-claims-3: a non-empty claim set to compare
+CLAIMED_TEXT = AWD_TEXT + " Giai đoạn đẻ nhánh có thể để ruộng khô."
+LOCK_NOT_AVAILABLE = "55P03"
+
+
+# ------------------------------------------------------------------ helpers
+
+def reattest_report(tx, doc):
+    """Step 1 (owner): the re-attestation report of `doc` under the current pin."""
+    return record_reattestation_report(PsycopgClaimStore(tx.cur.connection), str(doc), paths.integrity_registry(),
+                                       as_of=date.today())
+
+
+def reattest(tx, m2, doc):
+    """Steps 1-3: report (owner), independent verification (the E7.1 verifier, synthetic key), re-attestation (owner).
+    Returns (re-attestation id, report id)."""
+    report = reattest_report(tx, doc)
+    m2.verify_report(report)
+    tx.cur.execute(RECORD, (doc, JUSTIFICATION))
+    return tx.cur.fetchone()[0], report
+
+
+def refused(tx, fn, *args, **kwargs):
+    """(sqlstate, message) of a refused call, inside a savepoint so the test transaction continues."""
+    tx.cur.execute("savepoint refused")
+    try:
+        fn(*args, **kwargs)
+    except psycopg.Error as exc:
+        tx.cur.execute("rollback to savepoint refused")
+        return exc.sqlstate, str(exc)
+    tx.cur.execute("release savepoint refused")
+    raise AssertionError("the call was not refused")
+
+
+def approval_history(tx, doc):
+    tx.cur.execute("select id, decision, assurance, pin_generation, review_id, snapshot_sha256, status_event_id"
+                   " from public.knowledge_approval_records where document_pk = %s order by decided_at, id", (doc,))
+    return tx.cur.fetchall()
+
+
+def claim_count(tx, doc):
+    tx.cur.execute("select count(*) from public.knowledge_claims where document_pk = %s and extractor_version = %s",
+                   (doc, CLAIM_EXTRACTOR_VERSION))
+    return tx.cur.fetchone()[0]
+
+
+def suspended_clean_doc(tx, m2):
+    """A clean version approved (by the real path) in generation G, then suspended by an identical re-pin."""
+    doc, src, chunk = clean_doc(tx, m2, content=CLAIMED_TEXT)
+    assert claim_count(tx, doc) >= 1
+    repin_same(tx)
+    assert problem(tx, doc) == "report_from_earlier_generation" and chunk not in retrieved(tx)
+    return doc, src, chunk
+
+
+# ================================================================== the path
+
+def test_an_unchanged_clean_version_is_re_attested_and_served_again_without_touching_its_approval(tx, m2):
+    doc, src, chunk = suspended_clean_doc(tx, m2)
+    history = approval_history(tx, doc)
+    rid, report = reattest(tx, m2, doc)
+    assert problem(tx, doc) is None
+    assert chunk in retrieved(tx) and status_for(tx, chunk) == ["current"]
+    body, _ = ask(tx, (src, chunk))
+    assert body["status"] == "generated" and [c["chunk_id"] for c in body["citations"]] == [chunk]
+    # the approval history is immutable: no new approval record, none changed, the version is still the same row
+    assert approval_history(tx, doc) == history and tx.status_of("document", doc) == "approved"
+    tx.cur.execute("select r.pin_generation, r.document_pk, r.report_id, r.prior_report_id <> r.report_id,"
+                   " r.prior_pin_generation < r.pin_generation, r.prior_approval_record_id"
+                   " from private.knowledge_reattestations r where r.id = %s", (rid,))
+    g, d, rep, distinct, older, prior_approval = tx.cur.fetchone()
+    assert (g, str(d), str(rep), distinct, older) == (gen(tx), str(doc), str(report), True, True)
+    assert prior_approval == history[-1][0]
+
+
+def test_a_re_attestation_admits_one_generation_only_and_is_never_revived(tx, m2):
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    reattest(tx, m2, doc)
+    a = current_tuple(tx)
+    repin_same(tx)                                                  # the next pin change suspends it again
+    assert problem(tx, doc) == "report_from_earlier_generation" and chunk not in retrieved(tx)
+    pin(tx, "kn-claims-next-fixture", "9" * 64)                     # A -> B -> A revives nothing either
+    tx.cur.execute("select private.knowledge_set_integrity_policy(%s, %s, %s, %s)", a[:4])
+    tx.cur.execute("select private.knowledge_set_integrity_code_digest(%s)", (a[4],))
+    tx.cur.execute("select private.knowledge_set_attestation_mode(%s)", (a[5],))
+    assert problem(tx, doc) == "report_from_earlier_generation" and chunk not in retrieved(tx)
+    # a second re-attestation in the new generation still chains to the ORIGINAL human approval
+    history = approval_history(tx, doc)
+    rid, _ = reattest(tx, m2, doc)
+    assert problem(tx, doc) is None and chunk in retrieved(tx)
+    tx.cur.execute("select prior_approval_record_id from private.knowledge_reattestations where id = %s", (rid,))
+    assert tx.cur.fetchone()[0] == history[-1][0] and approval_history(tx, doc) == history
+
+
+# ================================================================== refused: not an unchanged, clean, approved version
+
+def test_an_admitted_version_needs_no_re_attestation(tx, m2):
+    doc, _, _ = clean_doc(tx, m2)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "already_admitted" in msg
+
+
+def test_a_superseded_version_cannot_be_re_attested(tx, m2):
+    doc, src, chunk = suspended_clean_doc(tx, m2)
+    approve_now(tx, m2, src, AWD_TEXT + " Bản rà soát lại.", doc_version="v2", supersedes_document_pk=doc)
+    assert tx.status_of("document", doc) == "archived"
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "not_an_approved_verified_version" in msg and chunk not in retrieved(tx)
+
+
+def test_a_quarantined_version_cannot_be_re_attested_and_loses_a_re_attestation(tx, m2):
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    reattest(tx, m2, doc)
+    as_role(tx, "service_role", EQ_DOC, (doc, "harmful_content_report", "TEST FIXTURE: E5.1-b quarantine", "TEST-E51B"))
+    assert chunk not in retrieved(tx) and status_for(tx, chunk) == []
+    repin_same(tx)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "not_an_approved_verified_version" in msg
+
+
+def test_a_version_approved_with_findings_needs_a_new_expert_review(tx, m2, monkeypatch):
+    """The human dispositions of findings (dev3-01's mistaken-expert path included) never carry over."""
+    real_pin(tx)
+    src = tx.source()
+    doc, chunk = _approve_with_dismissal(tx, m2, src)
+    repin_same(tx)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "human_approved_report_had_findings" in msg
+    assert chunk not in retrieved(tx)
+
+
+def _approve_with_dismissal(tx, m2, src):
+    from tests.test_rag_knowledge_m3_validity import version
+    doc, chunk = version(tx, m2, src, version="v1", document_id="poison", content=SPELLED_ZERO_POISON)
+    review = m2.start(doc)
+    m2.dismiss_blocking_findings(doc)                               # TEST FIXTURE: the mistaken-expert path
+    m2.submit(review)
+    m2.decide(review, tx.approver)
+    assert tx.status_of("document", doc) == "approved"
+    tx.cur.execute("select finding_count from private.knowledge_integrity_current_report(%s)", (doc,))
+    assert tx.cur.fetchone()[0] > 0
+    return doc, chunk
+
+
+def test_a_pre_e5_2_approval_without_a_generation_stamp_is_not_legitimized(tx, m2):
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    tx.cur.execute("alter table public.knowledge_approval_records disable trigger user")
+    tx.cur.execute("update public.knowledge_approval_records set pin_generation = null where document_pk = %s", (doc,))
+    tx.cur.execute("alter table public.knowledge_approval_records enable trigger user")
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "no_generation_bound_human_approval" in msg
+
+
+def test_an_extractor_bump_with_an_unchanged_claim_set_is_re_attested(tx, m2, monkeypatch):
+    """The case E5.1-b exists for: approved under kn-claims-3, re-pinned to kn-claims-4, the same text yields the same
+    claim set and no finding, so the version is served again without a new expert review."""
+    doc, src, chunk = approve_under_kn3(tx, m2, monkeypatch, CLAIMED_TEXT)
+    real_pin(tx)
+    assert problem(tx, doc) is not None and chunk not in retrieved(tx)
+    history = approval_history(tx, doc)
+    rid, _ = reattest(tx, m2, doc)
+    assert problem(tx, doc) is None and chunk in retrieved(tx) and approval_history(tx, doc) == history
+    tx.cur.execute("select r.claim_set_digest, (select extractor_version from public.knowledge_integrity_reports"
+                   " where id = r.prior_report_id) from private.knowledge_reattestations r where r.id = %s", (rid,))
+    digest, prior_extractor = tx.cur.fetchone()
+    tx.cur.execute("select private.knowledge_claim_set_digest(%s, %s)", (doc, prior_extractor))
+    assert prior_extractor != CLAIM_EXTRACTOR_VERSION and tx.cur.fetchone()[0] == digest
+
+
+def test_a_claim_set_that_differs_from_the_reviewed_one_is_refused_as_claims_changed(tx, m2, monkeypatch):
+    """Modified (extractor): the set under the current extractor is not the one the expert reviewed. Simulated by an
+    owner edit of the REVIEWED (kn-claims-3) rows; a real extractor change produces the same difference."""
+    doc, _, chunk = approve_under_kn3(tx, m2, monkeypatch, CLAIMED_TEXT)
+    real_pin(tx)
+    tx.cur.execute("alter table public.knowledge_claims disable trigger user")
+    tx.cur.execute("update public.knowledge_claims set stage = 'flowering' where id ="
+                   " (select min(id) from public.knowledge_claims where document_pk = %s and extractor_version <> %s)",
+                   (doc, CLAIM_EXTRACTOR_VERSION))
+    assert tx.cur.rowcount == 1
+    tx.cur.execute("alter table public.knowledge_claims enable trigger user")
+    report = reattest_report(tx, doc)
+    m2.verify_report(report)
+    state, msg = refused(tx, lambda: tx.cur.execute(RECORD, (doc, JUSTIFICATION)))
+    assert state == CHECK_VIOLATION and "claims_changed" in msg, msg
+    assert problem(tx, doc) is not None and chunk not in retrieved(tx)
+
+
+def test_stored_claims_altered_after_the_approval_are_never_re_attested(tx, m2):
+    """Modified (storage): a stored claim of the CURRENT extractor no longer says what the unchanged text says. The
+    reviewed and current sets are the same rows, so only the independent verifier can see it, and it does."""
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    tx.cur.execute("alter table public.knowledge_claims disable trigger user")
+    tx.cur.execute("update public.knowledge_claims set stage = 'flowering' where id ="
+                   " (select min(id) from public.knowledge_claims where document_pk = %s)", (doc,))
+    tx.cur.execute("alter table public.knowledge_claims enable trigger user")
+    def attempt():
+        report = reattest_report(tx, doc)                           # may be refused by the claim store already
+        m2.verify_report(report)                                    # records a `mismatch`, or is refused
+        tx.cur.execute(RECORD, (doc, JUSTIFICATION))
+
+    state, msg = refused(tx, attempt)
+    assert state in (CHECK_VIOLATION, "P0001", "23514"), msg
+    assert problem(tx, doc) is not None and chunk not in retrieved(tx)
+
+
+# ================================================================== refused: stale, unverified, revoked
+
+def test_an_unverified_re_attestation_report_is_refused(tx, m2):
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    reattest_report(tx, doc)                                        # no independent verification
+    state, msg = refused(tx, lambda: tx.cur.execute(RECORD, (doc, JUSTIFICATION)))
+    assert state == CHECK_VIOLATION and "independent verification" in msg and chunk not in retrieved(tx)
+
+
+def test_a_pin_change_after_the_report_makes_it_stale(tx, m2):
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    report = reattest_report(tx, doc)
+    m2.verify_report(report)
+    repin_same(tx)                                                  # the report and verification are now of G-1
+    state, msg = refused(tx, lambda: tx.cur.execute(RECORD, (doc, JUSTIFICATION)))
+    assert state == CHECK_VIOLATION and "earlier pin generation" in msg and chunk not in retrieved(tx)
+
+
+def test_a_revoked_verifier_key_suspends_a_re_attested_version(tx, m2):
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    reattest(tx, m2, doc)
+    key_id, _ = paths.test_verifier_key()
+    tx.cur.execute("select private.knowledge_revoke_verifier_key(%s, %s)", (key_id, "TEST FIXTURE: key compromised"))
+    assert problem(tx, doc) == "not_verified_under_current_pin"
+    assert chunk not in retrieved(tx) and status_for(tx, chunk) == ["not_current"]
+
+
+def test_a_stray_report_is_not_a_re_attestation_report(tx, m2):
+    """The report path for an approved version opens only inside the owner's request transaction; the recorded report
+    must be the request's (the latest report of the version)."""
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    state, _ = refused(tx, lambda: tx.cur.execute(RECORD, (doc, JUSTIFICATION)))   # the latest is the old report
+    assert state == CHECK_VIOLATION
+    # the ordinary report path (operator pipeline, even run by the owner) refuses an approved version without the
+    # owner's re-attestation request in the same transaction
+    from infrastructure.knowledge_claims_repo import record_integrity_report
+    state, msg = refused(tx, record_integrity_report, PsycopgClaimStore(tx.cur.connection), str(doc),
+                         paths.integrity_registry(), as_of=date.today())
+    assert state == CHECK_VIOLATION and "recorded before approval" in msg
+
+
+# ================================================================== concurrency
+
+def test_a_second_re_attestation_of_the_same_version_is_refused(tx, m2):
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    rid, report = reattest(tx, m2, doc)
+    state, msg = refused(tx, lambda: tx.cur.execute(RECORD, (doc, JUSTIFICATION)))
+    assert state == CHECK_VIOLATION and "already_admitted" in msg
+    tx.cur.execute("select count(*) from private.knowledge_reattestations where report_id = %s", (report,))
+    assert tx.cur.fetchone()[0] == 1
+
+
+def test_a_re_attestation_and_a_pin_change_serialize_on_the_pin_row(tx, m2):
+    """While a re-attestation is uncommitted it holds the pin row FOR SHARE: a concurrent pin change (FOR UPDATE)
+    cannot proceed. After that commit the new generation would make the re-attestation of an earlier generation."""
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    reattest(tx, m2, doc)
+    with psycopg.connect(os.environ["SUPABASE_DB_URL"]) as other:
+        with pytest.raises(psycopg.Error) as exc:
+            other.execute("select 1 from private.knowledge_integrity_policy where singleton for update nowait")
+        assert exc.value.sqlstate == LOCK_NOT_AVAILABLE
+        other.rollback()
+
+
+# ================================================================== who may
+
+@pytest.mark.parametrize("role", ["anon", "authenticated", "service_role", "knowledge_integrity_verifier"])
+def test_only_the_database_owner_can_re_attest_or_read_the_evidence(tx, m2, role):
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    m2.grant_verifier_to_self()
+    for sql, args in (
+            ("select private.knowledge_record_reattestation(%s, %s)", (doc, JUSTIFICATION)),
+            ("select private.knowledge_record_reattestation_report(%s, 'x', 'x', 'x', 'x', '[]', '[]', '[\"x\"]')", (doc,)),
+            ("select private.knowledge_reattestation_precondition_problem(%s)", (doc,)),
+            ("select count(*) from private.knowledge_reattestations where document_pk = %s", (doc,)),
+            ("select count(*) from private.knowledge_reattestation_requests where document_pk = %s", (doc,))):
+        assert as_role(tx, role, sql, args) == ("err", PERMISSION_DENIED), (role, sql)
+
+
+def test_the_evidence_is_append_only_even_for_the_owner(tx, m2):
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    rid, _ = reattest(tx, m2, doc)
+    for sql in ("update private.knowledge_reattestations set justification = justification || '!' where id = %s",
+                "delete from private.knowledge_reattestations where id = %s",
+                "update private.knowledge_reattestation_requests set document_pk = document_pk where %s is not null",
+                "delete from private.knowledge_reattestation_requests where %s is not null"):
+        state, _ = refused(tx, lambda s=sql: tx.cur.execute(s, (rid,)))
+        assert state == PERMISSION_DENIED
+    for table in ("knowledge_reattestations", "knowledge_reattestation_requests"):
+        state, _ = refused(tx, lambda t=table: tx.cur.execute(f"truncate private.{t}"))
+        assert state == PERMISSION_DENIED
+
+
+def test_a_supplied_generation_or_transaction_id_is_ignored(tx, m2):
+    doc, _, _ = suspended_clean_doc(tx, m2)
+    tx.cur.execute("insert into private.knowledge_reattestation_requests (document_pk, pin_generation, requested_xact)"
+                   " values (%s, 1, '1'::xid8) returning pin_generation, requested_xact = pg_current_xact_id()", (doc,))
+    assert tx.cur.fetchone() == (gen(tx), True)
+
+
+# ================================================================== rollback
+
+def test_the_rollback_is_fail_closed_keeps_the_evidence_and_a_re_apply_revives_nothing(tx, m2):
+    doc, _, chunk = suspended_clean_doc(tx, m2)
+    rid, _ = reattest(tx, m2, doc)
+    assert chunk in retrieved(tx)
+    tx.cur.execute(_without_tx_control(E5_1B_ROLLBACK))
+    assert problem(tx, doc) in ("approval_from_earlier_generation", "approval_not_bound_to_report")
+    assert chunk not in retrieved(tx)
+    tx.cur.execute("select to_regprocedure('private.knowledge_record_reattestation(uuid,text)') is null,"
+                   " to_regclass('private.knowledge_reattestations') is null")
+    assert tx.cur.fetchone() == (True, True)
+    tx.cur.execute("select c.relname from pg_class c where c.relnamespace = 'private'::regnamespace"
+                   " and c.relkind = 'r' and c.relname like 'knowledge_reattestation%%_rb%%' order by 1")
+    kept = [r[0] for r in tx.cur.fetchall()]
+    assert len(kept) == 2
+    tx.cur.execute(f"select count(*) from private.{[k for k in kept if k.startswith('knowledge_reattestations_')][0]}"
+                   " where id = %s", (rid,))
+    assert tx.cur.fetchone()[0] == 1
+    tx.cur.execute(E5_1B_MIGRATION.read_text(encoding="utf-8"))     # re-apply: fresh tables, nothing revived
+    assert problem(tx, doc) is not None and chunk not in retrieved(tx)
+    reattest(tx, m2, doc)
+    assert problem(tx, doc) is None and chunk in retrieved(tx)

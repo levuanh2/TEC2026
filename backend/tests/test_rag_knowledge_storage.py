@@ -1011,6 +1011,10 @@ E5_2_INVOKER = {"knowledge_pin_generation_log_guard", "knowledge_pin_no_truncate
                 "knowledge_pin_generation_frozen", "knowledge_evidence_awaiting_recheck"}
 #: 20261127090000: the one admission definition (chunks policy + E5.2 helper) and the hash-only recheck helper
 CRA_DEFINER = {"knowledge_admitted_document_pks", "knowledge_cited_chunk_hashes"}
+#: 20261129090000 (E5.1-b): owner-only re-attestation path, every function an invoker (no grant to any client role)
+E5_1B_INVOKER = {"knowledge_reattestation_guard", "knowledge_reattestation_no_truncate",
+                 "knowledge_reattestation_prior", "knowledge_reattestation_precondition_problem",
+                 "knowledge_record_reattestation_report", "knowledge_record_reattestation"}
 
 
 def test_rpc_and_helpers_are_security_invoker_with_a_pinned_search_path(tx):
@@ -1041,7 +1045,8 @@ def test_rpc_and_helpers_are_security_invoker_with_a_pinned_search_path(tx):
                                     *HB_DEFINER, *HB_INVOKER, *HC_DEFINER, *HC_INVOKER,
                                     *E2_DEFINER, *E2_INVOKER, *E7_DEFINER, *E7_INVOKER, *E7_1_INVOKER,
                                     *M6_1_DEFINER, *M6_1_INVOKER, *E5_DEFINER, *E5_INVOKER,
-                                    *E5_1_DEFINER, *E5_1_INVOKER, *E5_2_DEFINER, *E5_2_INVOKER, *CRA_DEFINER}
+                                    *E5_1_DEFINER, *E5_1_INVOKER, *E5_2_DEFINER, *E5_2_INVOKER, *CRA_DEFINER,
+                                    *E5_1B_INVOKER}
     assert all(r[2] == ['search_path=""'] for r in rows), rows
     # SECURITY DEFINER: the password-guard wrapper (test_password_guard_is_core_v1s), the two M1
     # operator functions (EXECUTE for service_role only) and the M2 RPCs (EXECUTE for authenticated
