@@ -15,10 +15,27 @@ open for the action tier (the LLM stage is not bounded) are closed by constructi
   never after the deadline, never after tokens were streamed (already billed), never on provider rate limiting.
 
 Money is integer micro-USD so sums are exact.
+
+Round 15 additions (still pure, still not wired; mock providers only in the tests):
+
+* pricing: a model is priced from an owner-configured table; an unknown model is refused before any call
+  (llm_pricing_unknown), and a configured price is > 0 so the ceilings stay meaningful;
+* aggregate cost under concurrency: SpendLedger reserves the worst case atomically BEFORE the call (spent +
+  open reservations + this call <= the daily and the monthly ceiling), then settles to the provider-reported usage,
+  or charges the whole reservation when the usage is unknown (a call that may have been billed). Concurrent
+  requests can never overshoot a ceiling together, which a check against spent-so-far alone allows;
+* run_guarded_call: plan, reserve, provider, settle; with cancellation (client gone), provider timeout, the
+  deadline re-checked after the call (a late answer has no reserve left for verification and is discarded), and
+  the retry budget (max retries per request; every retry is re-planned against the deadline and re-reserved
+  against the ceilings).
 """
 from __future__ import annotations
 
+import dataclasses
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from enum import Enum
 
 from infrastructure import request_deadline
@@ -129,3 +146,194 @@ def may_retry(policy: LlmBudgetPolicy, failure: ProviderFailure, *, attempt: int
 def client_code(failure: ProviderFailure) -> str:
     """The stable code the API returns. Never the provider's own message (it may echo prompt content)."""
     return "question_timeout" if failure is ProviderFailure.TIMEOUT else "generation_unavailable"
+
+
+# ================================================================== pricing (fail closed on an unknown model)
+
+@dataclass(frozen=True)
+class ModelPrice:
+    input_micro_usd_per_token: int
+    output_micro_usd_per_token: int
+
+    def __post_init__(self) -> None:
+        if self.input_micro_usd_per_token <= 0 or self.output_micro_usd_per_token <= 0:
+            raise ValueError("a configured model price is > 0 (a zero price would disable the cost ceilings)")
+
+
+def priced_policy(policy: LlmBudgetPolicy, prices: Mapping[str, ModelPrice], model: str) -> LlmBudgetPolicy:
+    """`policy` with the prices of `model`. An unknown model is never called (its cost cannot be bounded)."""
+    price = prices.get(model)
+    if price is None:
+        raise LlmRefused("llm_pricing_unknown", "no configured price for this model")
+    return dataclasses.replace(policy, input_price_micro_usd_per_token=price.input_micro_usd_per_token,
+                               output_price_micro_usd_per_token=price.output_micro_usd_per_token)
+
+
+# ================================================================== spend ledger (reserve before, settle after)
+
+def _utc_today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+@dataclass(frozen=True)
+class Reservation:
+    id: int
+    day: date
+    amount_micro_usd: int
+
+
+class SpendLedger:
+    """Thread-safe spend accounting for one process. The production store is a database row lock with the same
+    contract; this is the reference behaviour the tests pin. Amounts are integer micro-USD."""
+
+    def __init__(self, policy: LlmBudgetPolicy, *, today: Callable[[], date] = _utc_today) -> None:
+        self._policy = policy
+        self._today = today
+        self._lock = threading.Lock()
+        self._spent: dict[date, int] = {}
+        self._reserved: dict[int, Reservation] = {}
+        self._next = 0
+        self.overruns = 0                     # settlements above the reservation (provider ignored the output cap)
+
+    def _period(self, day: date) -> tuple[int, int]:
+        """(spent+reserved on `day`, spent+reserved in `day`'s month); the caller holds the lock."""
+        def same_month(d: date) -> bool:
+            return (d.year, d.month) == (day.year, day.month)
+
+        held = list(self._reserved.values())
+        day_total = self._spent.get(day, 0) + sum(r.amount_micro_usd for r in held if r.day == day)
+        month_total = (sum(v for d, v in self._spent.items() if same_month(d))
+                       + sum(r.amount_micro_usd for r in held if same_month(r.day)))
+        return day_total, month_total
+
+    def committed(self) -> tuple[int, int]:
+        """(today, this month) including open reservations: what the next call is checked against."""
+        with self._lock:
+            return self._period(self._today())
+
+    def spent(self) -> tuple[int, int]:
+        """(today, this month), settled spend only."""
+        with self._lock:
+            day = self._today()
+            month = sum(v for d, v in self._spent.items() if (d.year, d.month) == (day.year, day.month))
+            return self._spent.get(day, 0), month
+
+    def open_reservations(self) -> int:
+        with self._lock:
+            return len(self._reserved)
+
+    def reserve(self, amount_micro_usd: int) -> Reservation:
+        if amount_micro_usd <= 0:
+            raise ValueError("a reservation is > 0")
+        with self._lock:
+            day = self._today()
+            day_total, month_total = self._period(day)
+            if day_total + amount_micro_usd > self._policy.daily_ceiling_micro_usd:
+                raise LlmRefused("llm_budget_exhausted", "daily ceiling")
+            if month_total + amount_micro_usd > self._policy.monthly_ceiling_micro_usd:
+                raise LlmRefused("llm_budget_exhausted", "monthly ceiling")
+            self._next += 1
+            reservation = Reservation(self._next, day, amount_micro_usd)
+            self._reserved[reservation.id] = reservation
+            return reservation
+
+    def _close(self, reservation: Reservation, charge: int) -> None:
+        with self._lock:
+            if self._reserved.pop(reservation.id, None) is None:
+                raise ValueError("reservation already closed")
+            if charge > reservation.amount_micro_usd:
+                self.overruns += 1
+            if charge:
+                self._spent[reservation.day] = self._spent.get(reservation.day, 0) + charge
+
+    def settle(self, reservation: Reservation, actual_micro_usd: int) -> None:
+        """Provider-reported usage, recorded as reported even above the reservation (what is billed is the truth)."""
+        if actual_micro_usd < 0:
+            raise ValueError("cost cannot be negative")
+        self._close(reservation, actual_micro_usd)
+
+    def charge_unknown(self, reservation: Reservation) -> None:
+        """The request may have been billed but its usage is unknown: charge the whole worst case."""
+        self._close(reservation, reservation.amount_micro_usd)
+
+    def release(self, reservation: Reservation) -> None:
+        """Nothing reached the provider: no charge."""
+        self._close(reservation, 0)
+
+
+# ================================================================== the guarded call (mock providers in tests)
+
+@dataclass(frozen=True)
+class ProviderResult:
+    output: str
+    input_tokens: int
+    output_tokens: int
+
+
+class ProviderError(Exception):
+    """A provider call failed. `sent` = the request may have reached the model (then it may be billed)."""
+
+    def __init__(self, failure: ProviderFailure, *, sent: bool, tokens_received: int = 0) -> None:
+        super().__init__(failure.value)
+        self.failure, self.sent, self.tokens_received = failure, sent, tokens_received
+
+
+@dataclass(frozen=True)
+class GuardedOutcome:
+    status: str                       # "ok" | "failed" | "cancelled" | "refused"
+    code: str | None                  # stable client code; None when ok
+    result: ProviderResult | None
+    attempts: int                     # provider invocations
+    charged_micro_usd: int
+
+
+#: provider(prompt_tokens=..., timeout_seconds=..., max_output_tokens=..., cancel=threading.Event) -> ProviderResult
+Provider = Callable[..., ProviderResult]
+
+
+def run_guarded_call(policy: LlmBudgetPolicy, ledger: SpendLedger, provider: Provider, *, prompt_tokens: int,
+                     cancel: threading.Event | None = None) -> GuardedOutcome:
+    """One L3 generation under the budget guard. A budget or provider problem never raises: the outcome carries a
+    stable client code. Every reservation is closed (settled, charged or released) before this returns."""
+    cancel = cancel or threading.Event()
+    attempts = charged = 0
+    while True:
+        if cancel.is_set():
+            return GuardedOutcome("cancelled", "request_cancelled", None, attempts, charged)
+        committed_day, committed_month = ledger.committed()
+        try:
+            plan = plan_call(policy, prompt_tokens=prompt_tokens, spent_today_micro_usd=committed_day,
+                             spent_month_micro_usd=committed_month)
+            reservation = ledger.reserve(plan.worst_case_cost_micro_usd)   # atomic re-check against the ceilings
+        except LlmRefused as refused:
+            return GuardedOutcome("refused", refused.code, None, attempts, charged)
+        attempts += 1
+        try:
+            result = provider(prompt_tokens=prompt_tokens, timeout_seconds=plan.timeout_seconds,
+                              max_output_tokens=plan.max_output_tokens, cancel=cancel)
+        except ProviderError as error:
+            if error.sent or error.tokens_received:
+                ledger.charge_unknown(reservation)
+                charged += reservation.amount_micro_usd
+            else:
+                ledger.release(reservation)
+            if cancel.is_set():
+                return GuardedOutcome("cancelled", "request_cancelled", None, attempts, charged)
+            if may_retry(policy, error.failure, attempt=attempts - 1, tokens_received=error.tokens_received):
+                continue
+            return GuardedOutcome("failed", client_code(error.failure), None, attempts, charged)
+        except BaseException:
+            ledger.charge_unknown(reservation)              # unknown state: assume billed, then propagate
+            raise
+        cost = actual_cost(policy, result.input_tokens, result.output_tokens)
+        ledger.settle(reservation, cost)
+        charged += cost
+        if result.output_tokens > plan.max_output_tokens:
+            return GuardedOutcome("failed", "generation_unavailable", None, attempts, charged)
+        if cancel.is_set():
+            return GuardedOutcome("cancelled", "request_cancelled", None, attempts, charged)
+        left = request_deadline.remaining()
+        if left is None or left < policy.reserve_seconds:
+            # too late: the trusted post-processing reserve is gone, so the (billed) answer is discarded
+            return GuardedOutcome("failed", "question_timeout", None, attempts, charged)
+        return GuardedOutcome("ok", None, result, attempts, charged)
