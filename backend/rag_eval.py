@@ -46,8 +46,9 @@ OUT_OF_SCOPE = "out_of_scope"
 
 
 def is_out_of_scope(category: str) -> bool:
-    """Case-, space- and hyphen-insensitive: "OUT_OF_SCOPE", " out_of_scope ", "out-of-scope" all count."""
-    return category.strip().lower().replace("-", "_").replace(" ", "_") == OUT_OF_SCOPE
+    """Case-, space- and hyphen-insensitive: "OUT_OF_SCOPE", " out_of_scope ", "out-of-scope", "out  of scope"."""
+    import re
+    return re.sub(r"[\s_-]+", "_", category.strip().lower()) == OUT_OF_SCOPE
 
 
 def check_scope_separation(queries: Sequence[EvalQuery], where: str) -> None:
@@ -124,8 +125,21 @@ def _labels(rows: Any, where: str) -> tuple[Label, ...]:
 
 
 def _question_key(text: str) -> str:
+    """Normalised key for ids, groups and question texts (Unicode form, case and whitespace ignored)."""
     import unicodedata
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def check_disjoint_splits(*query_sets: Sequence["EvalQuery"]) -> None:
+    """Protocol V2: sets loaded from SEPARATE files (one per split) share no id, topic group or question, under the
+    normalised keys. load_eval_set checks one file; this checks the files against each other."""
+    owner: dict[tuple[str, str], str] = {}
+    for queries in query_sets:
+        for q in queries:
+            for kind, value in (("id", q.id), ("group", q.group), ("question", q.question)):
+                key = (kind, _question_key(value))
+                if owner.setdefault(key, q.split) != q.split:
+                    raise EvalSetError(f"{kind} {value!r} appears in splits {owner[key]!r} and {q.split!r}")
 
 
 def load_eval_set(path: Path) -> list[EvalQuery]:
@@ -140,11 +154,11 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
                 raise EvalSetError(f"{where}: missing {key}")
         if row["split"] not in SPLITS:
             raise EvalSetError(f"{where}: unknown split {row['split']!r}")
-        if row["id"] in seen:
+        if _question_key(row["id"]) in seen:
             raise EvalSetError(f"{where}: duplicate id {row['id']}")
-        seen.add(row["id"])
-        # Anti-leakage (eval plan §3): a topic group lives in exactly one split.
-        if groups.setdefault(row["group"], row["split"]) != row["split"]:
+        seen.add(_question_key(row["id"]))
+        # Anti-leakage (eval plan §3): a topic group lives in exactly one split (normalised: "G1" == " g1").
+        if groups.setdefault(_question_key(row["group"]), row["split"]) != row["split"]:
             raise EvalSetError(f"{where}: group {row['group']!r} appears in two splits")
         # Anti-leakage (protocol V2): the same question (case / whitespace / Unicode form ignored) never appears twice,
         # under another id or group, in the same or another split
@@ -153,8 +167,8 @@ def load_eval_set(path: Path) -> list[EvalQuery]:
             raise EvalSetError(f"{where}: question duplicates {previous!r}")
         negative = bool(row.get("negative", False))
         expected = _labels(row.get("expected", []), where)
-        if negative and expected:
-            raise EvalSetError(f"{where}: a negative query has no expected label")
+        if negative and (expected or row.get("acceptable")):
+            raise EvalSetError(f"{where}: a negative query has no expected or acceptable label")
         if not negative and not expected:
             raise EvalSetError(f"{where}: a positive query needs an expected label")
         queries.append(EvalQuery(row["id"], row["split"], row["group"], row["category"], row["intent"],

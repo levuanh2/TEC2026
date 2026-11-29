@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rag_eval import EvalQuery, EvalSetError, judge, score
+from rag_eval import EvalQuery, EvalSetError, is_out_of_scope, judge, score
 
 DRAFT, VALIDATED = "draft_unvalidated", "expert_validated"
 LABEL_STATUSES = frozenset({DRAFT, VALIDATED})
@@ -124,13 +124,18 @@ def label_status(queries: Iterable[EvalQuery], provenance: Mapping[str, LabelPro
 # -- 2. method comparison ---------------------------------------------------------------------------
 
 def run_method(queries: Sequence[EvalQuery], retriever: Retriever) -> dict[str, Any]:
-    """Score one retriever on one split. Latency is measured here, around the retriever call only."""
+    """Score one retriever on one split. Latency is measured here, around the retriever call only. Also keeps the
+    per-query primary-metric values for the paired bootstrap (protocol V2 section 3)."""
     outcomes = []
     for query in queries:
         started = time.perf_counter()
         ranked = list(retriever(query))
         outcomes.append(judge(query, ranked, (time.perf_counter() - started) * 1000))
-    return score(queries, outcomes)
+    result = score(queries, outcomes)
+    result["per_query"] = {o.id: {"mrr@10": (1 / o.first_rank if o.first_rank and o.first_rank <= 10 else 0.0),
+                                  "hit@5": (1.0 if o.first_rank and o.first_rank <= 5 else 0.0)}
+                           for o in outcomes if not o.negative}
+    return result
 
 
 #: informational per-metric view; the DECISION uses only the predeclared primary metric
@@ -138,6 +143,22 @@ COMPARED = ("ndcg@10", "recall@10", "precision@5", "f1@5", "mrr@10", "hit@5")
 PRIMARY_METRICS = ("mrr@10", "hit@5")
 MIN_IMPROVEMENT = 0.05
 MAX_CATEGORY_LOSS = 1
+#: protocol V2: a crop-topic cell with fewer queries is shown but never compared
+MIN_CELL_QUERIES = 10
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 20261129
+
+
+def paired_bootstrap_ci(diffs: Sequence[float], *, resamples: int = BOOTSTRAP_RESAMPLES,
+                        seed: int = BOOTSTRAP_SEED) -> tuple[float, float] | None:
+    """95% percentile interval of the mean paired difference over queries (deterministic seed)."""
+    import random
+    if not diffs:
+        return None
+    rng = random.Random(seed)
+    n = len(diffs)
+    means = sorted(sum(diffs[rng.randrange(n)] for _ in range(n)) / n for _ in range(resamples))
+    return means[int(0.025 * (resamples - 1))], means[int(0.975 * (resamples - 1))]
 
 
 def _metric(result: Mapping[str, Any], name: str) -> float | None:
@@ -149,17 +170,26 @@ def _decide(baseline: Mapping[str, Any], candidate: Mapping[str, Any], primary: 
     base, cand = _metric(baseline, primary), _metric(candidate, primary)
     if base is None or cand is None:
         return {"replaces_baseline": False, "reason": f"{primary} not available"}
-    losses = {}
+    losses, small = {}, []
     for name, cat in baseline["categories"].items():
+        if cat["queries"] < MIN_CELL_QUERIES:
+            small.append(name)                     # shown, never compared (protocol V2)
+            continue
         lost = cat["hit@5"] - candidate["categories"].get(name, {}).get("hit@5", 0)
         if lost > MAX_CATEGORY_LOSS:
             losses[name] = lost
     improvement = cand - base
-    ok = improvement >= MIN_IMPROVEMENT - 1e-12 and not losses
+    bq, cq = baseline.get("per_query", {}), candidate.get("per_query", {})
+    diffs = [cq[q][primary] - bq[q][primary] for q in sorted(bq) if q in cq]
+    ci = paired_bootstrap_ci(diffs)
+    significant = ci is not None and ci[0] > 0
+    ok = improvement >= MIN_IMPROVEMENT - 1e-12 and not losses and significant
     return {"replaces_baseline": ok, "improvement": improvement, "category_losses": losses,
+            "small_cells_not_compared": sorted(small), "ci95": ci,
             "reason": ("meets the ADR rule" if ok else
                        f"category hit@5 losses > {MAX_CATEGORY_LOSS}: {losses}" if losses else
-                       f"improvement {improvement:+.4f} < {MIN_IMPROVEMENT}")}
+                       f"improvement {improvement:+.4f} < {MIN_IMPROVEMENT}" if improvement < MIN_IMPROVEMENT - 1e-12
+                       else f"95% interval of the paired difference {ci} does not exclude 0")}
 
 
 def config_sha256(config: Mapping[str, Any]) -> str:
@@ -180,6 +210,8 @@ def compare_methods(queries: Sequence[EvalQuery], retrievers: Mapping[str, Retri
     if primary_metric not in PRIMARY_METRICS:
         raise EvalSetError(f"primary_metric must be predeclared as one of {PRIMARY_METRICS}")
     queries = list(queries)
+    if any(is_out_of_scope(q.category) for q in queries):
+        raise EvalSetError("an out-of-scope (abstention) set is never used to choose a retrieval method")
     status = label_status(queries, provenance, set_sha256)
     no_decision = {"label_status": status, "best_by_metric": None, "decision": None}
     if not queries:
@@ -217,9 +249,15 @@ def compare_methods(queries: Sequence[EvalQuery], retrievers: Mapping[str, Retri
             best[metric] = sorted(n for n, v in values.items() if v == top)
     decision = {n: _decide(scored[baseline], r, primary_metric) for n, r in scored.items() if n != baseline}
     winners = sorted(n for n, d in decision.items() if d["replaces_baseline"])
-    return {**out, "best_by_metric": best, "decision": decision,
-            "conclusion": (f"candidates meeting the ADR rule over {baseline!r} on {primary_metric}: {winners}"
-                           if winners else f"keep {baseline!r}: no candidate meets the ADR rule")}
+    # one deterministic selection: the best primary metric, then hit@5, then the name (protocol V2 section 3)
+    selected = (sorted(winners, key=lambda n: (-(_metric(scored[n], primary_metric) or 0.0),
+                                               -(_metric(scored[n], "hit@5") or 0.0), n))[0] if winners else baseline)
+    selected_sha = config_sha256(configs[selected]) if configs and selected in configs else None
+    return {**out, "best_by_metric": best, "decision": decision, "selected": selected,
+            "selected_config_sha256": selected_sha,
+            "conclusion": (f"candidates meeting the ADR rule over {baseline!r} on {primary_metric}: {winners};"
+                           f" selected {selected!r}" if winners else
+                           f"keep {baseline!r}: no candidate meets the ADR rule")}
 
 
 # -- 3. answer-level metrics --------------------------------------------------------------------------

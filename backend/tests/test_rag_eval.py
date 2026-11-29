@@ -301,3 +301,36 @@ def test_the_runner_refuses_a_holdout_run_without_the_frozen_configuration(tmp_p
         with pytest.raises(EvalSetError, match="frozen-config-sha256"):
             evaluate(reader=None, season_id="s", set_path=path, min_fused_score=0.2, top_k=10,
                      frozen_config_sha256=frozen)
+
+
+def test_split_files_are_checked_against_each_other(tmp_path):
+    from rag_eval import check_disjoint_splits
+    dev = load_eval_set(_write(tmp_path, [_q("a", group="g1")]))
+    (tmp_path / "h").mkdir()
+    same_group = load_eval_set(_write(tmp_path / "h", [_q("b", group=" G1 ", split="holdout")]))
+    with pytest.raises(EvalSetError, match="group"):
+        check_disjoint_splits(dev, same_group)
+    (tmp_path / "v").mkdir()
+    same_question = _q("c", group="g3", split="validation")
+    same_question["question"] = "Q A"
+    with pytest.raises(EvalSetError, match="question"):
+        check_disjoint_splits(dev, load_eval_set(_write(tmp_path / "v", [same_question])))
+    (tmp_path / "ok").mkdir()
+    check_disjoint_splits(dev, load_eval_set(_write(tmp_path / "ok", [_q("d", group="g4", split="holdout")])))
+
+
+def test_ids_and_groups_are_compared_normalised_and_negatives_carry_no_label(tmp_path):
+    with pytest.raises(EvalSetError, match="two splits"):
+        load_eval_set(_write(tmp_path, [_q("a", group="G1"), _q("b", group=" g1 ", split="holdout")]))
+    with pytest.raises(EvalSetError, match="duplicate id"):
+        load_eval_set(_write(tmp_path, [_q("A1"), _q(" a1 ")]))
+    neg = _q("n", negative=True)
+    neg["acceptable"] = [{"source_id": "s", "document_id": "d"}]
+    with pytest.raises(EvalSetError, match="negative"):
+        load_eval_set(_write(tmp_path, [neg]))
+
+
+def test_out_of_scope_category_collapses_repeated_separators():
+    from rag_eval import is_out_of_scope
+    assert all(is_out_of_scope(c) for c in ("out  of  scope", "OUT__OF--SCOPE", " out-of scope "))
+    assert not is_out_of_scope("out of scopes")
