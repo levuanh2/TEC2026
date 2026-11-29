@@ -123,6 +123,81 @@ create trigger knowledge_reattestations_pin_generation
   before insert on private.knowledge_reattestations
   for each row execute function private.knowledge_stamp_pin_generation();
 
+-- ================================================================== verifier key status (owner decision E5.1-b-K)
+
+-- E7 had two states: active and revoked. E5.1-b-K (Round 16) distinguishes:
+--   active       signs now; its verifications count everywhere (E7 / E5.1 / E5.2 unchanged: they still require it)
+--   retired      ordinary rotation: signs nothing new; its PAST verifications stay trusted as the human-approved
+--                baseline of a re-attestation (the version is re-attested under the new key, no expert review)
+--   revoked      signs nothing new; its past verifications are NOT trusted (E7's meaning; fixtures use it for
+--                "key compromised"), so they cannot be a re-attestation baseline
+--   compromised  explicit compromise: past verifications untrusted, same as revoked, and terminal
+-- Anything else (a missing key row, an unknown state) is untrusted: every check lists the trusted states.
+-- Transitions: active -> retired | revoked | compromised; retired | revoked -> compromised. Never back to active.
+alter table public.knowledge_integrity_verifier_keys drop constraint knowledge_integrity_verifier_keys_status_chk;
+alter table public.knowledge_integrity_verifier_keys add constraint knowledge_integrity_verifier_keys_status_chk
+  check (status in ('active', 'retired', 'revoked', 'compromised') and (status = 'active') = (revoked_at is null));
+
+create or replace function private.knowledge_verifier_key_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if not private.knowledge_m2_write_authorized('knowledge_integrity_verifier_keys') then
+    raise exception 'verifier keys are registered, retired, revoked and marked compromised only by the owner'
+      ' functions (% refused)', tg_op using errcode = '42501';
+  end if;
+  if tg_op = 'UPDATE' and not (
+       ((old.status = 'active' and new.status in ('retired', 'revoked', 'compromised'))
+        or (old.status in ('retired', 'revoked') and new.status = 'compromised'))
+       and (new.key_id, new.public_key, new.label, new.registered_at) is not distinct from
+           (old.key_id, old.public_key, old.label, old.registered_at)
+       and (old.revoked_at is null or new.revoked_at is not distinct from old.revoked_at)) then
+    raise exception 'a verifier key goes from active to retired, revoked or compromised, or from retired/revoked to'
+      ' compromised; never back' using errcode = '42501';
+  end if;
+  if tg_op = 'DELETE' then
+    raise exception 'verifier keys are never deleted (retire, revoke or mark compromised instead)' using errcode = '42501';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+revoke all on function private.knowledge_verifier_key_guard() from public, anon, authenticated, service_role;
+
+-- Owner only (no grant). SECURITY DEFINER for the M2 write marker, like E7's register / revoke.
+create or replace function private.knowledge_set_verifier_key_status(p_key_id text, p_status text, p_reason text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_old text;
+begin
+  if p_status is null or p_status not in ('retired', 'compromised') then
+    raise exception 'use retired (rotation) or compromised; revoke with private.knowledge_revoke_verifier_key'
+      using errcode = '22023';
+  end if;
+  if p_reason is null or length(btrim(p_reason)) < 5 then
+    raise exception 'a key status change needs a reason' using errcode = '22023';
+  end if;
+  select k.status into v_old from public.knowledge_integrity_verifier_keys k where k.key_id = p_key_id for update;
+  if v_old is null then
+    raise exception 'no verifier key %', p_key_id using errcode = 'P0002';
+  end if;
+  perform private.knowledge_m2_set_marker('knowledge_integrity_verifier_keys');
+  update public.knowledge_integrity_verifier_keys
+     set status = p_status, revoked_at = coalesce(revoked_at, pg_catalog.now()),
+         revoked_reason = case when revoked_reason is null then p_reason
+                               else revoked_reason || ' | ' || p_status || ': ' || p_reason end
+   where key_id = p_key_id;
+  perform private.knowledge_m2_set_marker(null);
+end;
+$$;
+revoke all on function private.knowledge_set_verifier_key_status(text, text, text)
+  from public, anon, authenticated, service_role;
+
 -- ================================================================== the human approval a re-attestation chains to
 
 -- The version's latest document approval record, when it is a verified, generation-stamped approval whose review
@@ -151,10 +226,13 @@ as $$
    where a.decision = 'approve' and a.assurance = 'verified' and a.review_id is not null
      and a.pin_generation is not null and r.pin_generation = a.pin_generation
      -- the reviewed report was reproduced in its own generation, for its own snapshot, extractor and registry, over
-     -- the claim rows AS STORED NOW (an edit of the reviewed claims after the approval disqualifies it). The key's
-     -- current status is NOT required: a routine key rotation must not retire every approval, and the new report
-     -- needs a fresh verification by an ACTIVE key anyway (owner decision E5.1-b-K)
+     -- the claim rows AS STORED NOW (an edit of the reviewed claims after the approval disqualifies it), by a key whose
+     -- past signatures are still TRUSTED: active or retired (ordinary rotation). A revoked or compromised key, or any
+     -- other state, disqualifies the baseline (owner decision E5.1-b-K, Round 16). The new report needs a fresh
+     -- verification by an ACTIVE key anyway.
      and exists (select 1 from public.knowledge_integrity_verifications v
+                   join public.knowledge_integrity_verifier_keys k
+                     on k.key_id = v.key_id and k.status in ('active', 'retired')
                   where v.report_id = r.id and v.report_sha256 = r.report_sha256 and v.verdict = 'reproduced'
                     and v.pin_generation = r.pin_generation
                     and v.document_snapshot_sha256 = r.document_snapshot_sha256
@@ -330,8 +408,11 @@ begin
    limit 1
    for share of k;
   select * into v_prior from private.knowledge_reattestation_prior(p_document_pk);
-  if v_prior.report_id = v_report.id or v_prior.pin_generation >= v_report.pin_generation then
-    raise exception 'E5.1-b: the re-attestation report must be newer than the human-approved one' using errcode = '23514';
+  -- the same generation is allowed (E5.1-b-K: a key rotation suspends a version without a pin change; it is
+  -- re-attested under the new key in the same generation)
+  if v_prior.report_id = v_report.id or v_prior.pin_generation > v_report.pin_generation then
+    raise exception 'E5.1-b: the re-attestation report must not be older than the human-approved one'
+      using errcode = '23514';
   end if;
   if (v_prior.document_snapshot_sha256, v_prior.source_snapshot_sha256)
      is distinct from (v_report.document_snapshot_sha256, v_report.source_snapshot_sha256) then

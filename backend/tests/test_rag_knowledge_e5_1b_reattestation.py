@@ -441,3 +441,135 @@ def test_the_rollback_is_fail_closed_keeps_the_evidence_and_a_re_apply_revives_n
     assert problem(tx, doc) is not None and chunk not in retrieved(tx)
     reattest(tx, m2, doc)
     assert problem(tx, doc) is None and chunk in retrieved(tx)
+
+
+# ================================================================== E5.1-b-K: verifier key status (Round 16)
+
+SET_STATUS = "select private.knowledge_set_verifier_key_status(%s, %s, %s)"
+
+
+def second_key(tx, m2):
+    """A second synthetic verifier key (TEST FIXTURE, generated in memory), registered by the owner."""
+    import uuid
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from infrastructure.integrity_verifier import public_key_bytes
+    key, key_id = Ed25519PrivateKey.generate(), f"test-fixture-rotated-{uuid.uuid4().hex[:12]}"
+    tx.cur.execute("select private.knowledge_register_verifier_key(%s, %s, %s)",
+                   (key_id, public_key_bytes(key), "TEST FIXTURE rotated verifier (synthetic key)"))
+    return key_id, key
+
+
+def verify_with(m2, report, key_id, key):
+    from infrastructure import integrity_verifier
+    m2.grant_verifier_to_self()
+    return m2.as_verifier(lambda: integrity_verifier.verify(m2.db, m2.db, str(report), key, key_id))
+
+
+def key_status(tx, key_id):
+    tx.cur.execute("select status, revoked_reason from public.knowledge_integrity_verifier_keys where key_id = %s",
+                   (key_id,))
+    return tx.cur.fetchone()
+
+
+def approved_with_default_key(tx, m2):
+    doc, src, chunk = clean_doc(tx, m2, content=CLAIMED_TEXT)
+    old_id, _ = paths.test_verifier_key()
+    return doc, src, chunk, old_id
+
+
+def test_an_ordinary_key_rotation_is_re_attested_under_the_new_key_in_the_same_generation(tx, m2):
+    doc, src, chunk, old_id = approved_with_default_key(tx, m2)
+    g = gen(tx)
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: scheduled rotation"))
+    # E7 / E5.1 / E5.2 unchanged: only an ACTIVE key's verification admits, so the rotation suspends the version
+    assert problem(tx, doc) == "not_verified_under_current_pin" and chunk not in retrieved(tx)
+    new_id, new_key = second_key(tx, m2)
+    history = approval_history(tx, doc)
+    report = reattest_report(tx, doc)
+    verify_with(m2, report, new_id, new_key)
+    tx.cur.execute(RECORD, (doc, JUSTIFICATION))
+    assert gen(tx) == g and problem(tx, doc) is None and chunk in retrieved(tx)
+    assert approval_history(tx, doc) == history                      # still the original human approval
+    body, _ = ask(tx, (src, chunk))
+    assert body["status"] == "generated"
+
+
+@pytest.mark.parametrize("how", ["compromised", "revoked"])
+def test_a_compromised_or_revoked_key_is_never_a_re_attestation_baseline(tx, m2, how):
+    doc, _, chunk, old_id = approved_with_default_key(tx, m2)
+    if how == "compromised":
+        tx.cur.execute(SET_STATUS, (old_id, "compromised", "TEST FIXTURE: key material leaked"))
+    else:
+        tx.cur.execute("select private.knowledge_revoke_verifier_key(%s, %s)", (old_id, "TEST FIXTURE: revoked"))
+    new_id, new_key = second_key(tx, m2)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "no_generation_bound_human_approval" in msg, msg
+    assert problem(tx, doc) is not None and chunk not in retrieved(tx)
+
+
+def test_a_rotated_key_later_marked_compromised_loses_its_baseline(tx, m2):
+    doc, _, chunk, old_id = approved_with_default_key(tx, m2)
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: rotation"))
+    tx.cur.execute(SET_STATUS, (old_id, "compromised", "TEST FIXTURE: leak found after the rotation"))
+    assert key_status(tx, old_id) == ("compromised", "TEST FIXTURE: rotation | compromised: TEST FIXTURE: leak found"
+                                                     " after the rotation")
+    second_key(tx, m2)
+    state, msg = refused(tx, reattest_report, tx, doc)
+    assert state == CHECK_VIOLATION and "no_generation_bound_human_approval" in msg
+
+
+def test_key_status_transitions_never_go_back(tx, m2):
+    _, _, _, old_id = approved_with_default_key(tx, m2)
+    for status in ("active", "revoked", "unknown", None):
+        state, _ = refused(tx, lambda s=status: tx.cur.execute(SET_STATUS, (old_id, s, "TEST FIXTURE reason")))
+        assert state == "22023", status
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: rotation"))
+    state, _ = refused(tx, lambda: tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: again")))
+    assert state == PERMISSION_DENIED                                 # retired -> retired is not a transition
+    # E7's revoke updates active keys only. PRE-EXISTING E7 defect (Round 16 finding): its `if not found` follows a
+    # later PERFORM, so revoking a non-active key is a silent no-op instead of P0002. The invariant that matters:
+    # a retired key is not changed by it.
+    tx.cur.execute("select private.knowledge_revoke_verifier_key(%s, %s)", (old_id, "TEST FIXTURE: revoke a retired key"))
+    assert key_status(tx, old_id) == ("retired", "TEST FIXTURE: rotation")
+    tx.cur.execute(SET_STATUS, (old_id, "compromised", "TEST FIXTURE: escalation"))
+    state, _ = refused(tx, lambda: tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: downgrade")))
+    assert state == PERMISSION_DENIED
+    state, _ = refused(tx, lambda: tx.cur.execute(
+        "update public.knowledge_integrity_verifier_keys set status = 'active', revoked_at = null where key_id = %s",
+        (old_id,)))
+    assert state == PERMISSION_DENIED                                 # never back to active, even for the owner
+
+
+def test_a_retired_key_cannot_sign_a_new_verification(tx, m2):
+    doc, _, _, old_id = approved_with_default_key(tx, m2)
+    repin_same(tx)
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: rotation"))
+    report = reattest_report(tx, doc)
+    _, old_key = paths.test_verifier_key()
+    state, msg = refused(tx, verify_with, m2, report, old_id, old_key)
+    assert state == PERMISSION_DENIED and "not an active registered verifier key" in msg
+
+
+@pytest.mark.parametrize("role", ["anon", "authenticated", "service_role", "knowledge_integrity_verifier"])
+def test_only_the_owner_changes_a_key_status(tx, m2, role):
+    _, _, _, old_id = approved_with_default_key(tx, m2)
+    m2.grant_verifier_to_self()
+    assert as_role(tx, role, SET_STATUS, (old_id, "retired", "TEST FIXTURE")) == ("err", PERMISSION_DENIED)
+    assert key_status(tx, old_id)[0] == "active"
+
+
+def test_the_rollback_maps_retired_and_compromised_keys_to_revoked(tx, m2):
+    _, _, _, old_id = approved_with_default_key(tx, m2)
+    second_id, _ = second_key(tx, m2)
+    tx.cur.execute(SET_STATUS, (old_id, "retired", "TEST FIXTURE: rotation"))
+    tx.cur.execute(SET_STATUS, (second_id, "compromised", "TEST FIXTURE: leak"))
+    tx.cur.execute(_without_tx_control(E5_1B_ROLLBACK))
+    assert key_status(tx, old_id) == ("revoked", "TEST FIXTURE: rotation | rollback 20261129090000: retired -> revoked")
+    assert key_status(tx, second_id)[0] == "revoked"
+    tx.cur.execute("select pg_get_constraintdef(oid) from pg_constraint"
+                   " where conname = 'knowledge_integrity_verifier_keys_status_chk'")
+    assert "'retired'" not in tx.cur.fetchone()[0]
+    tx.cur.execute(E5_1B_MIGRATION.read_text(encoding="utf-8"))      # re-apply: revoked stays revoked
+    assert key_status(tx, old_id)[0] == "revoked"

@@ -1062,6 +1062,13 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_set_verifier_key_status(text,text,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
+  },
   "private.knowledge_snapshot_sha256(jsonb)": {
    "config": [
     "search_path=\"\""

@@ -186,3 +186,45 @@ Tests added for agy's gaps:
 28 DB tests. The knowledge/retrieval suites: 953 passed locally.
 
 Not added: a demo-version refusal test (condition 1 refuses `demo_unverified`; no demo fixture in this module).
+
+## 10. Owner decisions (Round 16, 2026-11-29) and E5.1-b-K
+
+| Id | Decision | Effect in this branch |
+|---|---|---|
+| R-E51B-1 | Conditionally accepted for **local/integration development only**. No production residual-risk acceptance | hosted use stays blocked; conditions 1–9 unchanged |
+| E5.1-b-L | **Full expert re-review** of the legacy hosted corpus; **no** approval-bypassing legacy bootstrap; never synthesise missing M7 approval or verification evidence | nothing built that admits pre-M7 content. The existing inventory (`knowledge_corpus_integrity_inventory`, `scripts/knowledge_repin_impact.py`) lists what needs re-review |
+| E5.1-b-F | **Yes:** earlier findings and expert dispositions never carry over | unchanged (condition 4) |
+| E5.1-b-K | Support ordinary key rotation with auditable history; distinguish retirement, revocation, compromise and unknown; fail closed when evidence cannot be trusted | implemented below |
+
+### Key status (E5.1-b-K)
+
+| Status | Signs new verifications | Its past verifications as the re-attestation baseline | Current admission (E7 / E5.1 / E5.2) |
+|---|---|---|---|
+| `active` | yes | trusted | counts |
+| `retired` (new: ordinary rotation) | no | **trusted** | does not count, so the version is suspended and **re-attested under the new key, in the same generation**, without expert review |
+| `revoked` (E7) | no | **untrusted** | does not count |
+| `compromised` (new) | no | **untrusted** | does not count |
+| anything else / missing row | — | untrusted (the checks list the trusted states) | does not count |
+
+- **Transitions** (guard trigger): active → retired | revoked | compromised; retired | revoked → compromised; never
+  back to active, never retired → retired. The reason trail is appended (`… | compromised: <reason>`) and
+  `revoked_at` keeps the first status change.
+- **Who:** owner only, via `private.knowledge_set_verifier_key_status(key, 'retired' | 'compromised', reason)`
+  (SECURITY DEFINER for the M2 write marker, no grant). Revocation stays E7's `knowledge_revoke_verifier_key`.
+- **Same-generation re-attestation:** a rotation suspends versions without a pin change. Step 3 therefore now refuses
+  only a re-attestation report that is OLDER than the human-approved one; the same generation is allowed. The
+  report is still distinct, the tuple identical, and a fresh active-key verification is required.
+- **Rollback:** fail-closed mapping retired / compromised → revoked (no trust for past signatures), the reason trail
+  kept, E7's constraint and guard restored verbatim.
+- **Tests (E5.1-b-K):**
+  - rotation re-attested in the same generation;
+  - compromised / revoked keys never a baseline;
+  - rotated-then-compromised loses its baseline;
+  - transitions never go back;
+  - a retired key cannot sign;
+  - roles;
+  - rollback mapping + re-apply.
+  - Module: 39 tests.
+- **Pre-existing E7 defect found (not fixed here):** `knowledge_revoke_verifier_key` checks `if not found` after a
+  later `PERFORM`, so revoking a non-active key is a silent no-op instead of an error. Benign (nothing changes).
+  To be fixed in a separate E7 change.

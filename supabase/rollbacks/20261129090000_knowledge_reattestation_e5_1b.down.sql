@@ -12,6 +12,40 @@ drop function private.knowledge_record_reattestation(uuid, text);
 drop function private.knowledge_record_reattestation_report(uuid, text, text, text, text, jsonb, jsonb, jsonb);
 drop function private.knowledge_reattestation_precondition_problem(uuid);
 drop function private.knowledge_reattestation_prior(uuid);
+drop function private.knowledge_set_verifier_key_status(text, text, text);
+
+-- E5.1-b-K: E7 knows only active / revoked. Fail-closed mapping: retired and compromised keys become revoked (no
+-- trust for new or past signatures), keeping revoked_at and the reason trail; then E7's constraint and guard return.
+alter table public.knowledge_integrity_verifier_keys disable trigger knowledge_integrity_verifier_keys_guard;
+update public.knowledge_integrity_verifier_keys
+   set status = 'revoked', revoked_reason = revoked_reason || ' | rollback 20261129090000: ' || status || ' -> revoked'
+ where status in ('retired', 'compromised');
+alter table public.knowledge_integrity_verifier_keys enable trigger knowledge_integrity_verifier_keys_guard;
+alter table public.knowledge_integrity_verifier_keys drop constraint knowledge_integrity_verifier_keys_status_chk;
+alter table public.knowledge_integrity_verifier_keys add constraint knowledge_integrity_verifier_keys_status_chk
+  check (status in ('active', 'revoked') and (status = 'active') = (revoked_at is null));
+create or replace function private.knowledge_verifier_key_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if not private.knowledge_m2_write_authorized('knowledge_integrity_verifier_keys') then
+    raise exception 'verifier keys are registered and revoked only by the owner functions (% refused)', tg_op
+      using errcode = '42501';
+  end if;
+  if tg_op = 'UPDATE' and not (old.status = 'active' and new.status = 'revoked'
+      and (new.key_id, new.public_key, new.label, new.registered_at) is not distinct from
+          (old.key_id, old.public_key, old.label, old.registered_at)) then
+    raise exception 'a verifier key only goes from active to revoked' using errcode = '42501';
+  end if;
+  if tg_op = 'DELETE' then
+    raise exception 'verifier keys are never deleted (revoke instead)' using errcode = '42501';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+revoke all on function private.knowledge_verifier_key_guard() from public, anon, authenticated, service_role;
 
 -- the earlier definitions, verbatim (E2 20261113210000, E7.1 20261114090000, E5.2 20261120120000, 20261127090000)
 
