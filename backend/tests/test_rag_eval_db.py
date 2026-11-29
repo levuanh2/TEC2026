@@ -39,6 +39,9 @@ def test_runner_scores_fixture_queries_through_the_real_retriever(env, tmp_path,
     assert report["split"] == "fixture" and report["queries"] == 4
     assert report["hit@5"]["count"] == 3 and report["negative_fpr"]["count"] == 0
     assert report["config"]["min_fused_score"] == 0.0 and report["latency_ms"]["p50"] is not None
+    # --top-k 8: no @10 number is claimed, and the report names its label file (#109 review F3/F5)
+    assert report["precision@10"] is None and "ndcg@10" in report["capped_by_top_k"]
+    assert len(report["config"]["set_sha256"]) == 64 and report["label_status"]["official"] is False
     foreign = f"rq-{env['run']}-org-b-doc"
     assert all(item["source_id"] != foreign for q in report["per_query"] for item in q["top"])
     assert env["tokens"]["member"] not in out.read_text(encoding="utf-8")
