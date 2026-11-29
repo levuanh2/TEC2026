@@ -39,6 +39,10 @@ InsufficientReason = Literal["no_evidence_retrieved", "no_comparison_basis", "no
 NEEDS_CLARIFICATION_MESSAGE = (
     "Chưa rõ bạn muốn giải thích, so sánh, khuyến nghị hay mô phỏng. Hãy chọn một loại câu hỏi."
 )
+#: An ACTION question with no letter or digit at all ("?", "...") is asked back, never sent to a provider.
+EMPTY_QUESTION_MESSAGE = (
+    "Câu hỏi chưa có nội dung. Hãy viết rõ bạn muốn hỏi gì về vụ này, ví dụ về tưới nước hoặc bón phân."
+)
 INSUFFICIENT_MESSAGES: dict[str, str] = {
     "no_evidence_retrieved": "Chưa có tài liệu đã duyệt đủ để trả lời câu hỏi này.",
     "no_comparison_basis": "Không có benchmark hoặc vụ đối chiếu đủ điều kiện để so sánh.",
@@ -82,8 +86,9 @@ INSUFFICIENT_MESSAGES: dict[str, str] = {
         " Thông tin của vụ và khuyến nghị do hệ thống quy tắc ghi nhận vẫn được giữ nguyên."
     ),
     # M7 E5.1: before any model call, every retrieved document that could answer was excluded for the same reason.
+    # E5.2: also when the caller's scope holds approved versions suspended by a re-pin (retrieval no longer ranks them).
     "no_integrity_current_evidence": (
-        "Tài liệu liên quan trong kho tri thức đang chờ được kiểm tra lại theo quy trình kiểm tra tính toàn vẹn hiện"
+        "Một số tài liệu trong kho tri thức đang chờ được kiểm tra lại theo quy trình kiểm tra tính toàn vẹn hiện"
         " hành, nên chưa được dùng làm căn cứ. Hiện chưa có tài liệu đã kiểm tra hợp lệ đủ để trả lời câu hỏi này;"
         " hệ thống không thay bằng một nguồn chưa được kiểm tra."
     ),

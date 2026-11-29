@@ -594,7 +594,8 @@ class RagQuestionService:
                 facts=facts,
             )
             assert_recommendations_follow_rules(result)
-            result = explain_unadmitted_evidence(result, admission.admission)
+            result = explain_unadmitted_evidence(result, admission.admission,
+                                                 awaiting=_awaiting_recheck(reader, crop_season_id, result))
             # M7 E5: the LAST step before the response body is built. The cited evidence is re-validated under the
             # caller's JWT; any failing citation discards the whole model answer (a failing recheck raises).
             result, refused = answer_time_evidence_gate(reader, crop_season_id=crop_season_id, result=result,
@@ -704,6 +705,21 @@ def _log_stages(request_id: str | None, timed_out: bool, deadline_s: float, left
         phases.get("pg budget wait", 0.0), len(acquire), max(acquire, default=0.0), len(pg_exec), sum(pg_exec),
         phases.get("pg release", 0.0), len(http), sum(http), max(http, default=0.0), f.get("queue_ms_max", 0.0),
         f.get("worker_ms_max", 0.0), f.get("wait_ms", 0.0), f.get("shutdown_ms", 0.0), int(f.get("pending", 0)))
+
+
+def _awaiting_recheck(reader: Any, crop_season_id: str, result: Any) -> bool:
+    """M7 E5.2: asked only when nothing usable was retrieved. An explanation signal, never an admission: a reader
+    without it, or a failure, keeps the generic copy (the answer is insufficient_evidence either way)."""
+    if result.status != "insufficient_evidence" or result.insufficient_reason != "no_evidence_retrieved":
+        return False
+    lookup = getattr(reader, "knowledge_evidence_awaiting_recheck", None)
+    if lookup is None:
+        return False
+    try:
+        return lookup(crop_season_id) is True
+    except Exception:  # noqa: BLE001 - explanation only; the refusal itself does not depend on it
+        logger.warning("rag_awaiting_recheck_unavailable crop_season_id=%s", crop_season_id)
+        return False
 
 
 def _event_id(request_id: str | None) -> str:
