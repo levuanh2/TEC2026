@@ -330,6 +330,10 @@ HA_ROLLBACK = ROOT / "supabase/rollbacks/20261113090000_knowledge_m2_hardening_a
 HB_ROLLBACK = ROOT / "supabase/rollbacks/20261113120000_knowledge_m2_hardening_operator.down.sql"
 HC_ROLLBACK = ROOT / "supabase/rollbacks/20261113150000_knowledge_m2_hardening_supersession.down.sql"
 M6_1_ROLLBACK = ROOT / "supabase/rollbacks/20261113180000_knowledge_citation_events_m6_1.down.sql"
+E2_ROLLBACK = ROOT / "supabase/rollbacks/20261113210000_knowledge_integrity_approval_gate_m7_e2.down.sql"
+E7_ROLLBACK = ROOT / "supabase/rollbacks/20261113235900_knowledge_integrity_independent_verification_m7_e7.down.sql"
+E7_1_ROLLBACK = ROOT / "supabase/rollbacks/20261114090000_knowledge_integrity_portable_attestation_m7_e7_1.down.sql"
+E5_ROLLBACK = ROOT / "supabase/rollbacks/20261114120000_knowledge_answer_time_evidence_e5.down.sql"
 TRIGGER_FUNCTIONS = ("enforce_knowledge_source_scope", "enforce_knowledge_document_immutability",
                      "enforce_knowledge_chunk_immutability")
 
@@ -359,8 +363,44 @@ def unwind_m6_1(tx):
         tx.cur.execute(_without_tx_control(M6_1_ROLLBACK))
 
 
+def unwind_e5(tx):
+    """M7 E5 (answer-time evidence check) unwinds first, when it is installed."""
+    tx.cur.execute("select to_regprocedure('public.knowledge_cited_evidence_state(uuid,text[],boolean)') is not null")
+    if tx.cur.fetchone()[0]:
+        tx.cur.execute(_without_tx_control(E5_ROLLBACK))
+
+
+def unwind_e7_1(tx):
+    """E5 first, then M7 E7.1 (portable attestation), when installed."""
+    unwind_e5(tx)
+    tx.cur.execute("select to_regnamespace('knowledge_verifier') is not null")
+    if tx.cur.fetchone()[0]:
+        tx.cur.execute("set local knowledge.e7_1_rollback_confirmed = 'yes'")
+        tx.cur.execute(_without_tx_control(E7_1_ROLLBACK))
+
+
+def unwind_e7(tx):
+    """E7.1 first, then M7 E7 (independent verification), when installed."""
+    unwind_e7_1(tx)
+    tx.cur.execute("select to_regclass('public.knowledge_integrity_verifications') is not null")
+    if tx.cur.fetchone()[0]:
+        tx.cur.execute("set local knowledge.e7_rollback_confirmed = 'yes'")
+        tx.cur.execute(_without_tx_control(E7_ROLLBACK))
+
+
+def unwind_e2(tx):
+    """E7 first, then M7 E2 (integrity approval gate), when installed."""
+    unwind_e7(tx)
+    tx.cur.execute("select to_regclass('public.knowledge_integrity_reports') is not null")
+    if tx.cur.fetchone()[0]:
+        tx.cur.execute("set local knowledge.e2_rollback_confirmed = 'yes'")
+        tx.cur.execute(_without_tx_control(E2_ROLLBACK))
+
+
 def unwind_hc(tx):
-    """M6.1 first, then H-c (custodian countersignature), before H-b, when installed."""
+    """E2 (and E7, E7.1) first, then M6.1 (citation events), then H-c (custodian countersignature), before
+    H-b, when installed: the reverse of the migration versions."""
+    unwind_e2(tx)
     unwind_m6_1(tx)
     tx.cur.execute("select to_regclass('public.knowledge_supersession_authorizations') is not null")
     if tx.cur.fetchone()[0]:
