@@ -26,8 +26,15 @@ UNORDERED_GUARD_VALUE = "control-test-only"
 GUARD_PLUGIN = "tests._db_target"
 
 
+def _guard_plugin_is_ours(config) -> bool:
+    from pathlib import Path
+    plugin = config.pluginmanager.get_plugin(GUARD_PLUGIN)
+    origin = getattr(plugin, "__file__", None)
+    return origin is not None and Path(origin).resolve() == (Path(__file__).parent / "_db_target.py").resolve()
+
+
 def pytest_configure(config):
-    if config.pluginmanager.has_plugin(GUARD_PLUGIN):
+    if _guard_plugin_is_ours(config):
         return
     if os.environ.get(UNORDERED_GUARD_ENV) == UNORDERED_GUARD_VALUE:
         return
