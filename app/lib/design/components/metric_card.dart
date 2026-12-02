@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_format.dart';
 import '../tokens.dart';
 import 'app_card.dart';
+import 'brand_surfaces.dart';
 import 'status_badge.dart';
 
 /// Thẻ hiển thị một chỉ số "trên mỗi kg" (carbon/kg, nước/kg, phân/kg, chi
@@ -40,7 +41,8 @@ class MetricCard extends StatelessWidget {
   /// Dòng chú thích nhỏ dưới cùng ("Tính theo bộ hệ số ...").
   final String? footnote;
 
-  /// Kiểu "anh hùng": số rất lớn, nền xanh nhạt (màn kết quả carbon).
+  /// Kiểu "anh hùng": số rất lớn trên khối rừng [FocalPanel] (màn kết quả
+  /// carbon). Mỗi màn chỉ nên có MỘT thẻ hero.
   final bool hero;
 
   final String missingLabel;
@@ -52,47 +54,59 @@ class MetricCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final hasValue = value != null;
 
-    return AppCard(
-      variant: hero ? AppCardVariant.highlight : AppCardVariant.plain,
-      tone: tone,
-      onTap: onTap,
-      padding: EdgeInsets.all(hero ? AppSpacing.lg : AppSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: text.labelMedium
-                      ?.copyWith(color: AppColors.textSecondary),
+    final onDark = hero;
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: text.labelMedium?.copyWith(
+                  color: onDark
+                      ? AppColors.onHeaderSecondary
+                      : AppColors.textSecondary,
                 ),
               ),
-              if (deltaLabel != null)
-                StatusBadge(label: deltaLabel!, tone: deltaTone),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          if (hasValue)
-            _ValueLine(value: value!, unit: unit, hero: hero)
-          else
-            Text(
-              missingLabel,
-              style: text.bodyMedium?.copyWith(
-                color: AppColors.warningText,
-                fontWeight: FontWeight.w600,
-              ),
             ),
-          if (footnote != null) ...[
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              footnote!,
-              style: text.labelSmall?.copyWith(color: AppColors.textSecondary),
-            ),
+            if (deltaLabel != null)
+              StatusBadge(label: deltaLabel!, tone: deltaTone),
           ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (hasValue)
+          _ValueLine(value: value!, unit: unit, hero: hero)
+        else
+          Text(
+            missingLabel,
+            style: text.bodyMedium?.copyWith(
+              color: onDark ? AppColors.brandGold : AppColors.warningText,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        if (footnote != null) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            footnote!,
+            style: text.labelSmall?.copyWith(
+              color: onDark
+                  ? AppColors.onHeaderSecondary
+                  : AppColors.textSecondary,
+            ),
+          ),
         ],
-      ),
+      ],
+    );
+
+    if (hero) {
+      return FocalPanel(onTap: onTap, child: content);
+    }
+    return AppCard(
+      tone: tone,
+      onTap: onTap,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: content,
     );
   }
 }
@@ -114,14 +128,21 @@ class _ValueLine extends StatelessWidget {
       children: [
         Text(
           value,
-          style: hero ? text.displayLarge : text.headlineSmall,
+          style: (hero ? text.displayLarge : text.headlineSmall)?.copyWith(
+            color: hero ? AppColors.onHeaderPrimary : null,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            letterSpacing: hero ? -1 : null,
+          ),
         ),
         if (unit != null && unit != AppFormat.missing)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
               unit!,
-              style: text.bodyMedium?.copyWith(color: AppColors.textSecondary),
+              style: text.bodyMedium?.copyWith(
+                  color: hero
+                      ? AppColors.onHeaderSecondary
+                      : AppColors.textSecondary),
             ),
           ),
       ],

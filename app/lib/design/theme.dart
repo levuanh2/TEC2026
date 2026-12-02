@@ -166,23 +166,25 @@ class AgriCarbonTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: AppColors.brandGold,
+        indicatorColor: AppColors.grainSurface,
         elevation: 0,
         height: 72,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
             color: states.contains(WidgetState.selected)
-                ? AppColors.headerDeep
-                : AppColors.onHeaderSecondary,
+                ? AppColors.textPrimary
+                : AppColors.textSecondary,
           ),
         ),
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => textTheme.labelSmall?.copyWith(
             color: states.contains(WidgetState.selected)
-                ? AppColors.brandGold
-                : AppColors.onHeaderSecondary,
-            fontWeight: FontWeight.w600,
+                ? AppColors.textPrimary
+                : AppColors.textSecondary,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
           ),
         ),
       ),
@@ -208,7 +210,7 @@ class AgriCarbonTheme {
 
     return TextTheme(
       // Số liệu "anh hùng" ở màn kết quả carbon (SVG: 42/800).
-      displayLarge: s(42, FontWeight.w800, height: 1.1),
+      displayLarge: s(44, FontWeight.w800, height: 1.05),
       displayMedium: s(30, FontWeight.w700, height: 1.35),
       // Tiêu đề màn trên nền trắng (SVG: 26/750).
       headlineMedium: s(26, FontWeight.w700, height: 1.4),
@@ -227,12 +229,13 @@ class AgriCarbonTheme {
     );
   }
 
-  /// Style chữ trên nền header tối — không nằm trong [TextTheme] vì màu ngược.
+  /// Style chữ của header sáng.
   static const TextStyle headerTitle = TextStyle(
     fontFamily: AppBrand.fontFamily,
     fontSize: 18,
-    fontWeight: FontWeight.w700,
-    color: AppColors.onHeaderPrimary,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -.2,
+    color: AppColors.textPrimary,
     height: 1.4,
   );
 
@@ -240,7 +243,7 @@ class AgriCarbonTheme {
     fontFamily: AppBrand.fontFamily,
     fontSize: 13,
     fontWeight: FontWeight.w500,
-    color: AppColors.onHeaderSecondary,
+    color: AppColors.textSecondary,
     height: 1.4,
   );
 }

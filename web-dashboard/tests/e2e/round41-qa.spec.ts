@@ -3,6 +3,11 @@ import { isInstitutionalGreen, tokenColour } from './round41-helpers'
 
 /* Round 4.1 gates on the mock tenant — no credentials.
  *
+ * Phù Sa 2026-12 (user-approved, docs/UI_PHU_SA_2026_12.md): the rail is now
+ * light (--ac-sidebar) and the forest lives only in the page's focal panel.
+ * The gates below pin that the rail draws its own token and that the rail
+ * colour never becomes a workspace fill. The paragraph below is history.
+ *
  * Palette 2026-11 (user decision, docs/UI_REFRESH_2026_11.md): the forest rail stays the navigation
  * colour, and the workspace CTA, markers and ink are the approved forest/leaf tokens. Round 4.1's
  * "no green on the workspace CTA or active tab" rule is superseded; these gates now pin that each
@@ -36,7 +41,7 @@ test('palette: forest rail in the Farmer navbar, the CTA on its own token, the r
   await expect(page.locator('main').getByRole('button', { name: 'Ghi hoạt động' }).first()).toBeVisible()
 
   const side = await colours(page, '.fw-side')
-  expect(isInstitutionalGreen(side.bg), `navbar ${side.bg}`).toBe(true)
+  expect(side.bg, 'navbar is the light rail token').toBe(await tokenColour(page, '--ac-sidebar', 'aside.sidebar'))
 
   const cta = await colours(page, 'main .fw-btn:not(.fw-btn--ghost):not(.fw-btn--soft)')
   expect(cta.bg, 'CTA fill is --ac-cta').toBe(await tokenColour(page, '--ac-cta'))
@@ -49,7 +54,7 @@ test('palette: forest rail in the Management sidebar, tabs and buttons on their 
   await expect(page.locator('.tab[aria-current="page"]').first()).toBeVisible()
 
   const side = await colours(page, '.sidebar')
-  expect(isInstitutionalGreen(side.bg), `sidebar ${side.bg}`).toBe(true)
+  expect(side.bg, 'sidebar is the light rail token').toBe(await tokenColour(page, '--ac-sidebar', 'aside.sidebar'))
 
   const tab = await colours(page, '.tab[aria-current="page"]')
   expect(tab.border, 'active tab marker is --ac-marker').toBe(await tokenColour(page, '--ac-marker'))
@@ -59,9 +64,13 @@ test('palette: forest rail in the Management sidebar, tabs and buttons on their 
     .filter((el) => el.getBoundingClientRect().width > 0)
     .map((el) => { const cs = getComputedStyle(el); return `${el.textContent!.trim().slice(0, 30)}|${cs.backgroundColor}|${cs.color}` }))
   expect(leaks.length).toBeGreaterThan(0)
+  // Phù Sa: the rail is white like every card, so "not the rail colour" no
+  // longer separates anything. The dark brand colour (the forest) is what must
+  // never fill a workspace control — it belongs to the one focal panel.
+  const forest = await tokenColour(page, '--ac-forest')
   for (const l of leaks) {
     const [, bg] = l.split('|')
-    expect(bg, `${l}: the rail colour stays in navigation`).not.toBe(side.bg)
+    expect(bg, `${l}: the forest stays in the focal panel`).not.toBe(forest)
   }
 })
 

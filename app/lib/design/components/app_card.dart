@@ -46,8 +46,8 @@ class AppCard extends StatelessWidget {
 
     return Material(
       color: bg,
-      elevation: 1,
-      shadowColor: AppColors.shadow,
+      // Phù Sa: phẳng — tách lớp bằng nền + viền, không bằng bóng đổ.
+      elevation: 0,
       surfaceTintColor: Colors.transparent,
       borderRadius: AppRadii.allCard,
       clipBehavior: Clip.antiAlias,

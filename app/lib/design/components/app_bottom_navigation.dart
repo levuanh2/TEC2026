@@ -58,8 +58,8 @@ class AppBottomNavigation extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: const BoxDecoration(
-        gradient: AppGradients.header,
-        border: Border(top: BorderSide(color: AppColors.headerDark)),
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border)),
       ),
       child: SafeArea(
         top: false,

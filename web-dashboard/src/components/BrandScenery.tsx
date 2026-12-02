@@ -34,16 +34,3 @@ export function AuthScenery({ children }: { children: ReactNode }) {
     </main>
   )
 }
-
-export function FieldBanner({ farmer = false }: { farmer?: boolean }) {
-  return (
-    <div className="field-banner">
-      <div className="field-banner__copy">
-        <p className="field-banner__eyebrow"><Sprout size={15} aria-hidden="true" /> AGRICARBON / {farmer ? 'ĐỒNG HÀNH CÙNG NÔNG HỘ' : 'KẾT NỐI HỢP TÁC XÃ'}</p>
-        <p className="field-banner__title">Số hóa canh tác <span>- Xanh hóa tương lai</span></p>
-        <p className="field-banner__sub">{farmer ? 'Chăm từng mùa vụ, vun đắp tương lai xanh.' : 'Từ dữ liệu đồng ruộng đến những quyết định có cơ sở.'}</p>
-      </div>
-      <div className="field-banner__art" aria-hidden="true"><img src="/visuals/mekong-rice.webp" alt="" /></div>
-    </div>
-  )
-}
