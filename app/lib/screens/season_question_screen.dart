@@ -75,6 +75,22 @@ const kSeasonActionSuggestion = (
   SeasonQuestionIntent.recommend
 );
 
+/// `insufficient_reason` codes of the API, in the backend's own wording
+/// (`INSUFFICIENT_MESSAGES`); a code is never shown to the farmer.
+const _insufficientMessages = {
+  'no_evidence_retrieved':
+      'Chưa có tài liệu đã duyệt đủ để trả lời câu hỏi này.',
+  'no_comparison_basis':
+      'Không có benchmark hoặc vụ đối chiếu đủ điều kiện để so sánh.',
+  'no_rule_signal':
+      'Vụ này chưa có khuyến nghị nào do hệ thống quy tắc ghi nhận, nên trợ lý không đưa ra gợi ý hành động. '
+          'Trợ lý chỉ giải thích khuyến nghị đã có, không tự tạo khuyến nghị mới.',
+};
+
+String seasonQuestionInsufficientMessage(String? code) =>
+    _insufficientMessages[code] ??
+    'Chưa đủ dữ liệu hoặc tài liệu đã duyệt để trả lời câu hỏi này.';
+
 const _sourceTypeLabels = {
   'guideline': 'Hướng dẫn',
   'policy': 'Chính sách',
@@ -603,8 +619,8 @@ class _AnswerCard extends StatelessWidget {
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: Text(
-                    answer.insufficientReason ??
-                        'Chưa đủ dữ liệu hoặc tài liệu đã duyệt để trả lời câu hỏi này.',
+                    seasonQuestionInsufficientMessage(
+                        answer.insufficientReason),
                     style:
                         text.bodyMedium?.copyWith(color: AppColors.warningText),
                   ),

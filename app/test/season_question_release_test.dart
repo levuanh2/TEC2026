@@ -330,6 +330,16 @@ void main() {
       expect(find.textContaining('Gợi ý hành động'), findsNothing);
     });
 
+    test('insufficient reasons are shown as text, never as a code', () {
+      expect(seasonQuestionInsufficientMessage('no_evidence_retrieved'),
+          startsWith('Chưa có tài liệu đã duyệt'));
+      expect(seasonQuestionInsufficientMessage('no_rule_signal'),
+          contains('chưa có khuyến nghị'));
+      for (final code in ['no_comparison_basis', 'generator_declined', null]) {
+        expect(seasonQuestionInsufficientMessage(code), isNot(contains('_')));
+      }
+    });
+
     testWidgets('FAOSTAT suggestion is hidden unless the build enables it',
         (tester) async {
       expect(kReferenceStatisticsBuildEnabled, isFalse);
