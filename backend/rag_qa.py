@@ -14,6 +14,13 @@ docs/rag/RAG_V1_ARCHITECTURE.md §11):
   `action_tier_disabled` before ANY read unless the server sets
   `RAG_QA_ACTION_TIER_ENABLED=true`. Without that flag the composition root never builds a
   provider client, whatever `RAG_LLM_*` / `GEMINI_*` / `DEEPSEEK_*` say.
+* Round 17, opt-in `RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true` (default off): the RECOMMEND intent
+  passes the READ-only lock WITHOUT any model. It still needs Core V1 WRITE (D1), the cohort and
+  the rate limit; no provider client is built (`RuleSignalsOnlyGenerator` never writes text), and
+  the answer lists only the Carbon Engine's stored deterministic recommendations (M05 signals).
+  WHAT_IF and every non-ASK mode stay locked.
+* Round 17: READ answers may state FAOSTAT national rice statistics (`reference_data/`), as
+  public reference facts, never as the caller's season data.
 * Per-user rate limit (`infrastructure/question_rate_limit.py`): right after the lock, the
   caller's JWT is verified by Supabase Auth and one question is counted against the verified
   user id; over the limit -> 429 `question_rate_limited` before any season, Carbon or
@@ -65,7 +72,10 @@ from recommendation.rag import (
 from recommendation.rag.errors import (ActionTierDisabled, QuestionNotEnabledForAccount, QuestionRateLimitUnavailable,
                                        QuestionRateLimited)
 from recommendation.rag.models import SIMULABLE_SCENARIOS
-from recommendation.rag.informational import CapabilityRoutedGenerator
+from recommendation.rag.answers import NEEDS_CLARIFICATION_MESSAGE
+from recommendation.rag.informational import ANSWER_OUT_OF_SCOPE, CapabilityRoutedGenerator
+from recommendation.rag.question_scope import question_topics
+from recommendation.rag.reference import NationalReferenceStatistics, NationalRiceStatistic
 
 logger = logging.getLogger("agricarbon.rag")
 
@@ -415,6 +425,43 @@ ACTION_INTENTS: frozenset[RagIntent] = frozenset({RagIntent.RECOMMEND, RagIntent
 #: Server-side switch for the action tier. Anything but the exact string "true" keeps the
 #: service READ-only (explain, compare, evidence, data_gap).
 ACTION_TIER_ENV = "RAG_QA_ACTION_TIER_ENABLED"
+RULE_RECOMMENDATIONS_ENV = "RAG_QA_RULE_RECOMMENDATIONS_ENABLED"
+
+
+def rule_recommendations_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """Only the exact value "true" (case-insensitive) opens model-free RECOMMEND answers."""
+    env = os.environ if env is None else env
+    return (env.get(RULE_RECOMMENDATIONS_ENV) or "").strip().lower() == "true"
+
+
+#: What the panel says above the stored recommendations in the model-free RECOMMEND mode.
+RULE_ONLY_ANSWER = ("Dưới đây là các khuyến nghị do hệ thống quy tắc của Carbon Engine tính từ dữ liệu đã ghi "
+                    "nhận của vụ. Trợ lý không dùng mô hình AI và không tự tạo khuyến nghị mới.")
+
+
+class RuleSignalsOnlyGenerator:
+    """Action slot of the model-free RECOMMEND mode: never writes a recommendation or a sentence of
+    its own. It declines, so the orchestrator returns the stored deterministic signals only."""
+
+    def generate(self, request: GenerationInput) -> Mapping[str, Any]:
+        return {"status": "insufficient_evidence", "answer": RULE_ONLY_ANSWER}
+
+
+def load_reference_statistics() -> NationalReferenceStatistics | None:
+    """FAOSTAT national rice statistics, or None (logged) when the bundled file is missing or not
+    the pinned file: Q&A keeps working and says the statistics are not loaded."""
+    try:
+        from reference_data.faostat_vn_rice import load_faostat_vn_rice
+        rows = load_faostat_vn_rice()
+    except Exception as exc:  # noqa: BLE001 - degrade the feature, never the API
+        logger.error("rag_alert reference_data_unavailable error=%s", type(exc).__name__)
+        return None
+    return NationalReferenceStatistics([
+        NationalRiceStatistic(year=r.year, ch4_kt=r.ch4_kt, harvested_area_ha=r.harvested_area_ha, source=r.source,
+                              emission_flag=r.emission_flag, emission_source_file=r.emission_source_file,
+                              area_source_file=r.area_source_file)
+        for r in rows
+    ])
 
 
 def action_tier_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
@@ -463,8 +510,12 @@ class RagQuestionService:
                  quota: QuotaGate | None = None, action_tier_enabled: bool = True,
                  rate_limiter: question_rate_limit.QuestionRateLimiter | None = None,
                  allowed_user_ids: frozenset[str] | None = None,
-                 deadline_seconds: float = QUESTION_DEADLINE_SECONDS, pg_budget: int = QA_PG_BUDGET) -> None:
+                 deadline_seconds: float = QUESTION_DEADLINE_SECONDS, pg_budget: int = QA_PG_BUDGET,
+                 rule_recommendations_enabled: bool = False,
+                 reference: NationalReferenceStatistics | None = None) -> None:
         self._carbon = carbon_service
+        self._rule_recommendations_enabled = rule_recommendations_enabled
+        self._reference = reference
         self._deadline_seconds = deadline_seconds
         # One per process (the service is long-lived): shared by every in-flight question.
         self._pg_budget = threading.BoundedSemaphore(pg_budget)
@@ -485,6 +536,10 @@ class RagQuestionService:
     @property
     def action_generation_configured(self) -> bool:
         return self._llm is not None
+
+    @property
+    def rule_recommendations_enabled(self) -> bool:
+        return self._rule_recommendations_enabled
 
     @property
     def rate_limited(self) -> bool:
@@ -542,8 +597,10 @@ class RagQuestionService:
         limits.enter_context(request_deadline.bound(time.monotonic() + self._deadline_seconds))
         limits.enter_context(pg_pool.budget(self._pg_budget))
         try:
-            if not self._action_tier_enabled and (question.intent in ACTION_INTENTS
-                                                  or question.mode is not RagMode.ASK):
+            rule_only = (self._rule_recommendations_enabled and question.intent is RagIntent.RECOMMEND
+                         and question.mode is RagMode.ASK)
+            if not self._action_tier_enabled and not rule_only and (question.intent in ACTION_INTENTS
+                                                                    or question.mode is not RagMode.ASK):
                 # First statement: nothing is read, simulated, retrieved or generated, and the
                 # refusal is the same for every season, so it reveals nothing about scope.
                 raise ActionTierDisabled("the action tier is disabled on this server")
@@ -567,11 +624,15 @@ class RagQuestionService:
                 # check, the rule-code short-circuit and retrieval (orchestrator order).
                 llm = GuardedLlmClient(llm, self._quota, user_id=verified_user_id or str(reader.user_id()),
                                        purpose="action")
-            action = LlmActionGenerator(llm, meter) if llm is not None else None
+            if llm is not None:
+                action = LlmActionGenerator(llm, meter)
+            else:
+                action = RuleSignalsOnlyGenerator() if self._rule_recommendations_enabled else None
             orchestrator = RagOrchestrator(
                 retriever=LexicalKnowledgeRetriever(reader, self._retrieval),
                 generator=CapabilityRoutedGenerator(action=action),
                 what_if=CarbonScenarioWhatIf(self._carbon),
+                reference=self._reference,
             )
             facts = CallerSeasonFactsSource(reader, self._carbon)
             result = orchestrator.answer(
@@ -579,6 +640,8 @@ class RagQuestionService:
                 facts=facts,
             )
             assert_recommendations_follow_rules(result)
+            if llm is None and question.intent is RagIntent.RECOMMEND:
+                result = _rule_only_result(result, question.question)
             status = result.status
             return to_response(result, meter, composed=meter.calls == 0)
         except RagError as exc:
@@ -595,7 +658,8 @@ class RagQuestionService:
         finally:
             left = request_deadline.remaining()
             limits.close()
-            tier = "read_and_action" if self._action_tier_enabled else "read_only"
+            tier = ("read_and_action" if self._action_tier_enabled
+                    else "read_and_rules" if self._rule_recommendations_enabled else "read_only")
             logger.info(
                 "rag_question request_id=%s intent=%s mode=%s status=%s error=%s llm_calls=%s "
                 "input_tokens=%s output_tokens=%s cost_usd=%s llm_ms=%s total_ms=%s tier=%s",
@@ -607,6 +671,25 @@ class RagQuestionService:
                 # tripwire for monitoring (scripts/ops/rag_qa_log_summary.py), never expected.
                 logger.error("rag_alert llm_calls_in_read_only request_id=%s llm_calls=%s", request_id, meter.calls)
             _log_stages(request_id, error_code == QuestionTimedOut.code, self._deadline_seconds, left, facts)
+
+
+def _rule_only_result(result: RagAnswerResult, question: str) -> RagAnswerResult:
+    """Model-free RECOMMEND: the stored rule outcomes ARE the answer, but only for an in-scope
+    question. A question about pesticides, weather, other farms, or written as instructions (the
+    same deterministic `question_scope` check the READ composer uses), or one with no letter at
+    all, gets no recommendation: the signals are dropped, never shown as if they answered it."""
+    _topics, out_of_scope, _generic = question_topics(question)
+    no_text = not any(ch.isalpha() for ch in question)
+    if out_of_scope or no_text:
+        return result.model_copy(update={
+            "status": "insufficient_evidence" if out_of_scope else "needs_clarification",
+            "answer": ANSWER_OUT_OF_SCOPE if out_of_scope else NEEDS_CLARIFICATION_MESSAGE,
+            "answer_template": None, "signals": (), "evidence": (), "facts": (), "what_if": None,
+            "basis": result.basis.model_copy(update={"signal_rule_codes": ()}) if result.basis else None,
+        })
+    if result.status == "insufficient_evidence" and result.signals:
+        return result.model_copy(update={"answer": RULE_ONLY_ANSWER, "answer_template": None})
+    return result
 
 
 class QuestionTimedOut(RagError):
@@ -757,11 +840,16 @@ def build_question_service(*, carbon_service: Any, write_gate: WriteGate | None,
     `None` (tests, or the explicit "*") means no cohort restriction."""
     raw = (os.environ.get("RAG_RETRIEVAL_MIN_FUSED_SCORE") or "").strip()
     retrieval = RetrievalSettings(min_fused_score=float(raw)) if raw else RetrievalSettings()
+    reference = load_reference_statistics()
+    rules = rule_recommendations_enabled_from_env()
+    # A line of its own: the start-up line below is matched verbatim by monitoring (rag_qa_log_summary).
+    logger.info("rag_question_features rule_recommendations=%s reference_statistics=%s", rules, reference is not None)
     if not action_tier_enabled_from_env():
         logger.info("rag_question_service tier=read_only provider=not_loaded")
         return RagQuestionService(carbon_service=carbon_service, retrieval=retrieval, write_gate=write_gate,
                                   action_tier_enabled=False, rate_limiter=rate_limiter,
-                                  allowed_user_ids=allowed_user_ids)
+                                  allowed_user_ids=allowed_user_ids, rule_recommendations_enabled=rules,
+                                  reference=reference)
 
     from infrastructure.llm_client import build_llm_client, load_llm_settings
     from infrastructure.llm_quota import build_quota_gate, load_quota_policy
@@ -772,7 +860,8 @@ def build_question_service(*, carbon_service: Any, write_gate: WriteGate | None,
     return RagQuestionService(carbon_service=carbon_service, llm_client=build_llm_client(settings),
                               retrieval=retrieval, write_gate=write_gate,
                               quota=build_quota_gate(load_quota_policy(), settings), rate_limiter=rate_limiter,
-                              allowed_user_ids=allowed_user_ids)
+                              allowed_user_ids=allowed_user_ids, rule_recommendations_enabled=rules,
+                              reference=reference)
 
 
 def http_error(exc: RagError) -> tuple[int, str, str]:

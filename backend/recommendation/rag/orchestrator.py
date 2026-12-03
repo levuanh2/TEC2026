@@ -31,7 +31,8 @@ from .answers import (
 )
 from .citations import resolve_citations
 from .context import DeterministicSignal, SeasonRagContext, build_season_context
-from .contracts import AnswerGenerator, KnowledgeRetriever, SeasonFactsSource, SeasonScopeResolver, WhatIfSimulator
+from .contracts import (AnswerGenerator, KnowledgeRetriever, ReferenceFactsSource, SeasonFactsSource, SeasonScopeResolver,
+                        WhatIfSimulator)
 from .errors import GenerationUnavailable, InvalidGeneratedSchema, RagAccessDenied, RagError, RetrievalUnavailable
 from .facts import assert_fact_scope, build_fact_catalog, has_comparison_basis, usable_facts
 from .grounding import validate_grounding
@@ -56,10 +57,12 @@ def _adapter_call(call: Callable[[], _T], unavailable: type[RagError]) -> _T:
 
 
 class RagOrchestrator:
-    def __init__(self, *, retriever: KnowledgeRetriever, generator: AnswerGenerator, what_if: WhatIfSimulator) -> None:
+    def __init__(self, *, retriever: KnowledgeRetriever, generator: AnswerGenerator, what_if: WhatIfSimulator,
+                 reference: ReferenceFactsSource | None = None) -> None:
         self._retriever = retriever
         self._generator = generator
         self._what_if = what_if
+        self._reference = reference
 
     def answer(
         self, request: RagQuestionRequest, *, scope_resolver: SeasonScopeResolver, facts: SeasonFactsSource,
@@ -83,6 +86,10 @@ class RagOrchestrator:
         context = build_season_context(scope, facts, mode=request.mode)
         what_if = self._what_if.simulate(scope, request.hypothetical) if request.hypothetical is not None else None
         catalog = build_fact_catalog(context, what_if)
+        if self._reference is not None and capability is GenerationCapability.INFORMATIONAL:
+            # Round 17: public national statistics (no tenant, no season) for a READ answer only;
+            # an action generator (a model) never receives them.
+            catalog = (*catalog, *self._reference.facts_for(request.question))
         assert_fact_scope(catalog, scope, context)
         # What this capability may see, reference and render; INFORMATIONAL
         # never handles ACTION_CONTEXT (stored recommendations, what-if impact).

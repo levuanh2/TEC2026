@@ -48,6 +48,9 @@ TOPICS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
                    ("current.metrics.fertilizer_kg", "current.completeness.fertilizer")),
     "cost": (("chi phi", "tien", "gia thanh", "von"), ("current.metrics.cost_per_kg", "current.completeness.cost")),
     "mrv": (("mrv", "tin chi", "chung nhan", "dat chuan", "do dac bao cao"), ("current.carbon.total_co2e_kg",)),
+    # Round 17: published national statistics (FAOSTAT), never this season's data.
+    "national": (("faostat", "fao", "ca nuoc", "toan quoc", "quoc gia", "viet nam"),
+                 ("reference.",)),
 }
 #: "How is this season doing?" — every topic.
 GENERIC = ("the nao", "ra sao", "tom tat", "tong quan", "tinh hinh", "giai thich vu", "the nao roi")

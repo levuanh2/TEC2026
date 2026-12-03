@@ -276,6 +276,42 @@ describe('SeasonQuestionPanel', () => {
     expect(screen.queryByRole('heading', { name: /Trợ lý AI giải thích/ })).toBeNull()
   })
 
+  it('Round 17: model-free recommend lists the stored rule outcomes with reason and Carbon Engine totals', async () => {
+    ask.resolve(answer({ intent: 'recommend', status: 'insufficient_evidence', facts: [], citations: [],
+      answer: 'Dưới đây là các khuyến nghị do hệ thống quy tắc của Carbon Engine tính từ dữ liệu đã ghi nhận của vụ.',
+      storedRecommendations: [{ ruleCode: 'awd', type: 'optimization', title: 'Cân nhắc tưới AWD', status: 'generated',
+                                reason: 'Vụ đang tưới ngập liên tục.', co2eBeforeKg: 2900, co2eAfterKg: 2300 }] }))
+    render(<SeasonQuestionPanel seasonId="s1" audience="farmer" actionTier />)
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi nên làm gì để giảm phát thải cho vụ này?' }))
+    expect(await screen.findByText('Cân nhắc tưới AWD')).toBeTruthy()
+    expect(ask.calls[0][1]).toEqual({ question: 'Tôi nên làm gì để giảm phát thải cho vụ này?', intent: 'recommend' })
+    expect(screen.getByText('Vụ đang tưới ngập liên tục.')).toBeTruthy()
+    expect(screen.getByText(/2\.900 → 2\.300 kg CO2e/)).toBeTruthy()
+    expect(screen.getByText('Hệ thống soạn — không dùng AI')).toBeTruthy()
+  })
+
+  it('Round 17: the action suggestion is never offered to a manager or a READ-only farmer', () => {
+    render(<SeasonQuestionPanel seasonId="s1" audience="manager" actionTier />)
+    expect(screen.queryByRole('button', { name: /Tôi nên làm gì/ })).toBeNull()
+    cleanup()
+    render(<SeasonQuestionPanel seasonId="s1" audience="farmer" actionTier={false} />)
+    expect(screen.queryByRole('button', { name: /Tôi nên làm gì/ })).toBeNull()
+  })
+
+  it('Round 17: a FAOSTAT answer names its statistical source, apart from documents', async () => {
+    ask.resolve(answer({ citations: [],
+      answer: 'Theo FAOSTAT, phát thải khí mê-tan từ canh tác lúa của Việt Nam năm 2019 là 1.315,193 kt CH4.',
+      facts: [{ factId: 'reference.faostat_vn_rice.2019.ch4_kt', kind: 'reference_statistic', value: 1315.193,
+                unit: 'kt CH4', source: 'faostat',
+                provenance: { source: 'FAOSTAT (FAO)', dataset: 'Rice cultivation, Viet Nam', method: 'FAO TIER 1',
+                              emission_flag: 'Estimated value' } }] }))
+    render(<SeasonQuestionPanel seasonId="s1" audience="manager" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?' }))
+    expect(await screen.findByText('Nguồn số liệu thống kê')).toBeTruthy()
+    expect(screen.getByText('FAOSTAT (FAO) · Rice cultivation, Viet Nam · FAO TIER 1 · giá trị ước tính')).toBeTruthy()
+    expect(screen.getByText('Chưa có tài liệu đã duyệt nào khớp với câu hỏi này.')).toBeTruthy()
+  })
+
   it('unmount (sign-out / identity change remounts the tree) aborts and drops the answer', async () => {
     const pending = deferred<QuestionAnswer>()
     ask.returns(pending.promise)

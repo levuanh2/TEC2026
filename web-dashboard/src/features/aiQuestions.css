@@ -72,6 +72,7 @@
 .aiq__block h3, .aiq__block summary { margin: 0 0 4px; font-size: 0.875rem; font-weight: 600; color: var(--ink); cursor: default; }
 .aiq__block summary { cursor: pointer; }
 .aiq__block ul, .aiq__block ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 0.875rem; }
+.aiq__reason { margin-top: 2px; color: var(--ink); overflow-wrap: anywhere; }
 .aiq__cite-title { font-weight: 600; overflow-wrap: anywhere; }
 .aiq__facts code { font-family: var(--font-mono, monospace); font-size: 0.8125rem; overflow-wrap: anywhere; }
 @media (max-width: 480px) {

@@ -20,6 +20,9 @@ export type QuestionAudience = 'farmer' | 'manager'
 /** Offer the farmer action intent only when the server's action tier is on too
  *  (`RAG_QA_ACTION_TIER_ENABLED=true`); the server refuses it either way when it is off. */
 export const aiActionTierEnabled = import.meta.env.VITE_AI_QA_ACTION_ENABLED === 'true'
+/** Round 17: offer "Gợi ý hành động" when the server answers it WITHOUT a model, from the Carbon
+ *  Engine's stored rule recommendations (`RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true`). */
+export const aiRuleRecommendationsEnabled = import.meta.env.VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED === 'true'
 
 /** Client-side bound on one question; the server has its own provider timeout. */
 export const QUESTION_TIMEOUT_MS = 45_000
@@ -45,13 +48,37 @@ const SUGGESTIONS: Record<QuestionAudience, { text: string; intent: QuestionInte
     { text: 'Vụ này còn thiếu dữ liệu gì?', intent: 'data_gap' },
     { text: 'Tài liệu nào nói về tưới ngập khô xen kẽ?', intent: 'evidence' },
     { text: 'So với vụ trước của ruộng này thì sao?', intent: 'compare' },
+    { text: 'Giải thích kết quả phát thải CO2e của vụ này', intent: 'explain' },
+    { text: 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?', intent: 'explain' },
   ],
   manager: [
     { text: 'Tóm tắt số liệu của vụ này', intent: 'explain' },
     { text: 'Vụ này còn thiếu dữ liệu nào để tính phát thải?', intent: 'data_gap' },
     { text: 'Có tài liệu đã duyệt nào về giảm phát thải mê-tan?', intent: 'evidence' },
     { text: 'So sánh với các vụ khác của cùng thửa', intent: 'compare' },
+    { text: 'Giải thích kết quả phát thải CO2e của vụ này', intent: 'explain' },
+    { text: 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?', intent: 'explain' },
   ],
+}
+
+const ACTION_SUGGESTION = { text: 'Tôi nên làm gì để giảm phát thải cho vụ này?', intent: 'recommend' as QuestionIntent }
+
+const vnNumber = (n: number) => n.toLocaleString('vi-VN', { maximumFractionDigits: 1 })
+
+/** Distinct trusted sources of the reference statistics an answer used (FAOSTAT today). */
+function referenceSources(facts: QuestionAnswer['facts']): string[] {
+  const out = new Set<string>()
+  for (const f of facts) {
+    if (f.kind !== 'reference_statistic') continue
+    const p = f.provenance ?? {}
+    const parts = [p.source, p.dataset, p.method, p.emission_flag === 'Estimated value' ? 'giá trị ước tính' : p.emission_flag,
+                   typeof p.licence === 'string' ? `giấy phép ${p.licence}` : null]
+      .filter((x): x is string => typeof x === 'string' && x.length > 0)
+    if (parts.length) out.add(parts.join(' · '))
+    if (typeof p.attribution === 'string' && p.attribution) out.add(`Trích dẫn: ${p.attribution}`)
+    if (typeof p.derivation === 'string' && p.derivation) out.add('Số trên mỗi héc-ta do AgriCarbon tính từ số liệu FAO, không phải số FAO công bố.')
+  }
+  return [...out]
 }
 
 const SOURCE_TYPE: Record<string, string> = {
@@ -97,7 +124,7 @@ export const QA_PRIVACY_NOTICE =
   'Số liệu Carbon là ước tính nội bộ, chưa đạt yêu cầu MRV. ' +
   'Nếu câu trả lời sai hoặc hiển thị dữ liệu không thuộc về bạn, hãy ngừng sử dụng và báo cho quản trị viên HTX.'
 
-export function SeasonQuestionPanel({ seasonId, audience, actionTier = aiActionTierEnabled }: {
+export function SeasonQuestionPanel({ seasonId, audience, actionTier = aiActionTierEnabled || aiRuleRecommendationsEnabled }: {
   seasonId: string; audience: QuestionAudience; actionTier?: boolean
 }) {
   const canAct = audience === 'farmer' && actionTier
@@ -169,13 +196,13 @@ export function SeasonQuestionPanel({ seasonId, audience, actionTier = aiActionT
       <div className="aiq__head">
         <h2 id={`${ids}-title`} className="aiq__title">Hỏi đáp về vụ này</h2>
         <p className="aiq__lead">
-          Câu trả lời chỉ dùng số liệu đã ghi nhận của vụ và tài liệu đã được duyệt. Hệ thống không lưu câu hỏi.
+          Câu trả lời chỉ dùng số liệu đã ghi nhận của vụ, số liệu thống kê FAOSTAT và tài liệu đã được duyệt. Hệ thống không lưu câu hỏi.
         </p>
         <p className="aiq__notice" role="note" aria-label="Thông báo quyền riêng tư">{QA_PRIVACY_NOTICE}</p>
       </div>
 
       <div className="aiq__suggest" role="group" aria-label="Câu hỏi gợi ý">
-        {SUGGESTIONS[audience].map((s) => (
+        {[...SUGGESTIONS[audience], ...(canAct ? [ACTION_SUGGESTION] : [])].map((s) => (
           <button key={s.text} type="button" className="aiq__chip" disabled={busy}
                   onClick={() => { setQuestion(s.text); setIntent(s.intent); setAutoPicked(null); void ask(s.text, s.intent) }}>
             {s.text}
@@ -272,8 +299,14 @@ function Answer({ answer, question }: { answer: QuestionAnswer; question: string
           <ul>
             {answer.storedRecommendations.map((s) => (
               <li key={s.ruleCode}>
-                {s.title ?? s.ruleCode}
+                <strong>{s.title ?? s.ruleCode}</strong>
                 <span className="aiq__muted"> · {s.type === 'data_task' ? 'Bổ sung dữ liệu' : 'Tối ưu hoá'}</span>
+                {s.reason && <div className="aiq__reason">{s.reason}</div>}
+                {typeof s.co2eBeforeKg === 'number' && typeof s.co2eAfterKg === 'number' && (
+                  <div className="aiq__muted">
+                    Carbon Engine ước tính: {vnNumber(s.co2eBeforeKg)} → {vnNumber(s.co2eAfterKg)} kg CO2e
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -284,6 +317,15 @@ function Answer({ answer, question }: { answer: QuestionAnswer; question: string
         <div className="aiq__block">
           <h3>Giới hạn</h3>
           <ul>{answer.limitations.map((l) => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
+
+      {referenceSources(answer.facts).length > 0 && (
+        <div className="aiq__block">
+          <h3>Nguồn số liệu thống kê</h3>
+          <ul className="aiq__citations">
+            {referenceSources(answer.facts).map((r) => <li key={r}>{r}</li>)}
+          </ul>
         </div>
       )}
 

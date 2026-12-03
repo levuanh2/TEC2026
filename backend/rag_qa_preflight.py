@@ -142,6 +142,12 @@ def check(*, expected_ids: frozenset[str] | None = None,
             failures.append("the service factory built an action tier / model client")
         else:
             facts["tier"], facts["provider"] = "read_only", "not_loaded"
+            # Round 17 (informational, owner-chosen): model-free RECOMMEND from stored rule signals.
+            facts["rule_recommendations"] = "on" if getattr(service, "_rule_recommendations_enabled", False) else "off"
+            if getattr(service, "_reference", None) is None:
+                failures.append("the bundled FAOSTAT reference file does not load (reference_data_unavailable)")
+            else:
+                facts["reference_years"] = f"{service._reference.first_year}-{service._reference.last_year}"
     return failures, facts
 
 
