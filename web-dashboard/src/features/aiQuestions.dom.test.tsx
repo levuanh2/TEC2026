@@ -20,7 +20,8 @@ const ask = {
   reset() { fake.calls.length = 0; fake.queue.length = 0; fake.impl = async () => { throw new Error('unset') } },
 }
 
-import { QA_PRIVACY_NOTICE, QUESTION_TIMEOUT_MS, SeasonQuestionPanel } from './aiQuestions'
+import { QA_PRIVACY_NOTICE, QA_PRIVACY_NOTICE_RULES, QUESTION_TIMEOUT_MS, SeasonQuestionPanel } from './aiQuestions'
+import { AiRuleRecommendationsCapability } from './aiQuestionsVisibility'
 
 const answer = (over: Partial<QuestionAnswer> = {}): QuestionAnswer => ({
   status: 'generated', intent: 'explain', cropSeasonId: 's1',
@@ -322,5 +323,36 @@ describe('SeasonQuestionPanel', () => {
     render(<SeasonQuestionPanel seasonId="s1" audience="farmer" />)
     await act(async () => { pending.resolve(answer()) })
     expect(screen.queryByText(/2\.900 kg CO2e/)).toBeNull()
+  })
+
+  describe('Round 18: rule recommendations only for accounts the server lists', () => {
+    afterEach(() => vi.unstubAllEnvs())
+    const panel = (capability: boolean, audience: 'farmer' | 'manager' = 'farmer') => render(
+      <AiRuleRecommendationsCapability.Provider value={capability}>
+        <SeasonQuestionPanel seasonId="s1" audience={audience} />
+      </AiRuleRecommendationsCapability.Provider>)
+    const notice = () => screen.getByRole('note', { name: 'Thông báo quyền riêng tư' }).textContent
+
+    it('build flag on + listed farmer: action intent and the rules notice', () => {
+      vi.stubEnv('VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED', 'true')
+      panel(true)
+      expect(screen.getByLabelText('Gợi ý hành động', { exact: true })).toBeTruthy()
+      expect(notice()).toBe(QA_PRIVACY_NOTICE_RULES)
+      expect(notice()).not.toContain('chưa cung cấp khuyến nghị canh tác tự động')
+      for (const phrase of ['không gửi nội dung câu hỏi đến mô hình AI bên ngoài', 'không phải khuyến nghị canh tác chính thức',
+        'Nội dung câu hỏi không được lưu', 'chưa đạt yêu cầu MRV', 'báo cho quản trị viên HTX']) expect(notice()).toContain(phrase)
+    })
+
+    it.each([
+      ['build flag on, account not listed', 'true', false, 'farmer'],
+      ['account listed, build flag off', 'false', true, 'farmer'],
+      ['manager, even if listed', 'true', true, 'manager'],
+    ] as const)('%s: no action intent and the approved notice unchanged', (_name, flag, capability, audience) => {
+      vi.stubEnv('VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED', flag)
+      panel(capability, audience)
+      expect(screen.queryByLabelText('Gợi ý hành động', { exact: true })).toBeNull()
+      expect(screen.queryByText('Tôi nên làm gì để giảm phát thải cho vụ này?')).toBeNull()
+      expect(notice()).toBe(QA_PRIVACY_NOTICE)
+    })
   })
 })

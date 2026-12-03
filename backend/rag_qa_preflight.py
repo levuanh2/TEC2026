@@ -18,6 +18,11 @@ rate-limit store postgres, and an explicit cohort of Auth user ids. "*" (everyon
 empty cohort are refused. With --expect-user-ids-file, the cohort must equal that set exactly
 (the ids derived from the owner-approved QA matrix); only the counts of missing / extra ids are shown.
 
+Round 18: model-free rule recommendations (`RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true`) need an
+explicit `RAG_QA_RULE_RECOMMENDATIONS_USER_IDS` inside the cohort ("*" refused). With
+--expect-rule-user-ids-file that list must equal the approved demo accounts; an empty file means
+the feature must be OFF.
+
 Exit 0 = PASS, 1 = FAIL (one `FAIL <reason>` line each), 2 = usage error.
 """
 from __future__ import annotations
@@ -51,7 +56,7 @@ def _read_expected_ids(path: Path) -> frozenset[str]:
     return frozenset(ids)
 
 
-def check(*, expected_ids: frozenset[str] | None = None,
+def check(*, expected_ids: frozenset[str] | None = None, expected_rule_ids: frozenset[str] | None = None,
           load_settings: Callable[[], Any] | None = None) -> tuple[list[str], dict[str, Any]]:
     """Returns (failures, facts). `facts` holds only names, counts and limits."""
     import rag_qa
@@ -143,7 +148,18 @@ def check(*, expected_ids: frozenset[str] | None = None,
         else:
             facts["tier"], facts["provider"] = "read_only", "not_loaded"
             # Round 17 (informational, owner-chosen): model-free RECOMMEND from stored rule signals.
-            facts["rule_recommendations"] = "on" if getattr(service, "_rule_recommendations_enabled", False) else "off"
+            rule_users = getattr(service, "_rule_recommendation_user_ids", frozenset())
+            facts["rule_recommendations"] = "on" if rule_users else "off"
+            facts["rule_recommendation_users"] = len(rule_users)
+            if rag_qa.rule_recommendations_enabled_from_env() and not rule_users:
+                failures.append(f"{rag_qa.RULE_RECOMMENDATIONS_ENV}=true but no listed account is in the cohort "
+                                f"({rag_qa.RULE_RECOMMENDATION_USERS_ENV}); the feature would be off")
+            listed = rag_qa.rule_recommendation_users_from_env()
+            if cohort is not None and listed - cohort:
+                failures.append(f"{len(listed - cohort)} {rag_qa.RULE_RECOMMENDATION_USERS_ENV} id(s) are not in the cohort")
+            if expected_rule_ids is not None and listed != expected_rule_ids:
+                failures.append(f"rule recommendation accounts differ from the approved set: "
+                                f"{len(expected_rule_ids - listed)} missing, {len(listed - expected_rule_ids)} extra")
             if getattr(service, "_reference", None) is None:
                 failures.append("the bundled FAOSTAT reference file does not load (reference_data_unavailable)")
             else:
@@ -156,7 +172,17 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout,
     parser = argparse.ArgumentParser(prog="python -m rag_qa_preflight", description=__doc__.splitlines()[0])
     parser.add_argument("--expect-user-ids-file", type=Path,
                         help="UUIDs derived from the approved QA matrix; the cohort must equal this set")
+    parser.add_argument("--expect-rule-user-ids-file", type=Path,
+                        help="UUIDs approved for rule recommendations (empty file = feature must be off)")
     args = parser.parse_args(argv)
+    expected_rules = None
+    if args.expect_rule_user_ids_file is not None:
+        try:
+            expected_rules = (_read_expected_ids(args.expect_rule_user_ids_file)
+                              if args.expect_rule_user_ids_file.read_text(encoding="utf-8").strip() else frozenset())
+        except (OSError, ValueError) as exc:
+            print(f"USAGE rule-ids file unreadable or not UUIDs ({type(exc).__name__})", file=out)
+            return 2
     expected = None
     if args.expect_user_ids_file is not None:
         try:
@@ -167,14 +193,15 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout,
         if not expected:
             print("USAGE expected-ids file has no id", file=out)
             return 2
-    failures, facts = check(expected_ids=expected, load_settings=load_settings)
+    failures, facts = check(expected_ids=expected, expected_rule_ids=expected_rules, load_settings=load_settings)
     for reason in failures:
         print(f"FAIL {reason}", file=out)
     if failures:
         print(f"RAG-QA-PREFLIGHT FAIL ({len(failures)})", file=out)
         return 1
     print("RAG-QA-PREFLIGHT PASS (configuration only) " + " ".join(f"{k}={v}" for k, v in facts.items())
-          + (" cohort_matches_approved_set=yes" if expected is not None else ""), file=out)
+          + (" cohort_matches_approved_set=yes" if expected is not None else "")
+          + (" rule_users_match_approved_set=yes" if expected_rules is not None else ""), file=out)
     return 0
 
 

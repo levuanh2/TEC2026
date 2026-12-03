@@ -6,10 +6,11 @@
 // remounts it empty. A late answer is applied only if it belongs to the latest question
 // for the same season (generation counter), so an answer can never land on another
 // season's or another person's screen.
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ApiError } from '../api/client'
 import { askSeasonQuestion, type QuestionAnswer, type QuestionIntent } from '../api/questions'
 import { suggestIntent } from './questionIntent'
+import { AiRuleRecommendationsCapability } from './aiQuestionsVisibility'
 import './aiQuestions.css'
 
 export type QuestionAudience = 'farmer' | 'manager'
@@ -20,9 +21,12 @@ export type QuestionAudience = 'farmer' | 'manager'
 /** Offer the farmer action intent only when the server's action tier is on too
  *  (`RAG_QA_ACTION_TIER_ENABLED=true`); the server refuses it either way when it is off. */
 export const aiActionTierEnabled = import.meta.env.VITE_AI_QA_ACTION_ENABLED === 'true'
-/** Round 17: offer "Gợi ý hành động" when the server answers it WITHOUT a model, from the Carbon
- *  Engine's stored rule recommendations (`RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true`). */
-export const aiRuleRecommendationsEnabled = import.meta.env.VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED === 'true'
+/** Round 17/18: offer "Gợi ý hành động" when the server answers it WITHOUT a model, from the Carbon
+ *  Engine's stored rule recommendations: build flag AND /v1/me `ai_qa_rule_recommendations` for this
+ *  account (`RAG_QA_RULE_RECOMMENDATIONS_USER_IDS`), never the build flag alone. */
+export function aiRuleRecommendationsBuildEnabled(): boolean {
+  return import.meta.env.VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED === 'true'
+}
 
 /** Client-side bound on one question; the server has its own provider timeout. */
 export const QUESTION_TIMEOUT_MS = 45_000
@@ -124,9 +128,21 @@ export const QA_PRIVACY_NOTICE =
   'Số liệu Carbon là ước tính nội bộ, chưa đạt yêu cầu MRV. ' +
   'Nếu câu trả lời sai hoặc hiển thị dữ liệu không thuộc về bạn, hãy ngừng sử dụng và báo cho quản trị viên HTX.'
 
-export function SeasonQuestionPanel({ seasonId, audience, actionTier = aiActionTierEnabled || aiRuleRecommendationsEnabled }: {
+/** Round 18 variant of the A11 notice for an account with stored rule recommendations on (the
+ *  approved text says "chưa cung cấp khuyến nghị canh tác tự động", no longer true for it).
+ *  PROPOSED wording: owner approval pending; every other account keeps QA_PRIVACY_NOTICE. */
+export const QA_PRIVACY_NOTICE_RULES = QA_PRIVACY_NOTICE.replace(
+  'Hệ thống không gửi nội dung câu hỏi đến mô hình AI bên ngoài trong chế độ hiện tại và chưa cung cấp khuyến nghị canh tác tự động. ',
+  'Hệ thống không gửi nội dung câu hỏi đến mô hình AI bên ngoài trong chế độ hiện tại. ' +
+  'Mục "Gợi ý hành động" chỉ hiển thị các khuyến nghị đã lưu do hệ thống quy tắc của Carbon Engine tính từ dữ liệu đã ghi nhận của vụ; ' +
+  'đây là gợi ý tham khảo, không phải khuyến nghị canh tác chính thức. ')
+
+export function SeasonQuestionPanel({ seasonId, audience, actionTier: actionTierProp }: {
   seasonId: string; audience: QuestionAudience; actionTier?: boolean
 }) {
+  const ruleCapability = useContext(AiRuleRecommendationsCapability)
+  const rulesForThisAccount = aiRuleRecommendationsBuildEnabled() && ruleCapability
+  const actionTier = actionTierProp ?? (aiActionTierEnabled || rulesForThisAccount)
   const canAct = audience === 'farmer' && actionTier
   const readOnlyTrial = audience === 'farmer' && !actionTier
   const intents = canAct ? [...READ_INTENTS, FARMER_ACTION] : READ_INTENTS
@@ -198,7 +214,7 @@ export function SeasonQuestionPanel({ seasonId, audience, actionTier = aiActionT
         <p className="aiq__lead">
           Câu trả lời chỉ dùng số liệu đã ghi nhận của vụ, số liệu thống kê FAOSTAT và tài liệu đã được duyệt. Hệ thống không lưu câu hỏi.
         </p>
-        <p className="aiq__notice" role="note" aria-label="Thông báo quyền riêng tư">{QA_PRIVACY_NOTICE}</p>
+        <p className="aiq__notice" role="note" aria-label="Thông báo quyền riêng tư">{canAct && !aiActionTierEnabled ? QA_PRIVACY_NOTICE_RULES : QA_PRIVACY_NOTICE}</p>
       </div>
 
       <div className="aiq__suggest" role="group" aria-label="Câu hỏi gợi ý">

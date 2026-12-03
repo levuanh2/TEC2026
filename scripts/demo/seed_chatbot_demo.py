@@ -6,6 +6,8 @@ FAOSTAT years of `backend/reference_data/faostat_vn_rice_ch4.csv`.
         python ../scripts/demo/seed_chatbot_demo.py            # seed (idempotent)
     python ../scripts/demo/seed_chatbot_demo.py --verify       # read-only check
     python ../scripts/demo/seed_chatbot_demo.py --dry-run      # print the plan, write nothing
+    python ../scripts/demo/seed_chatbot_demo.py --purge --dry-run   # what a purge would delete (rolled back)
+    python ../scripts/demo/seed_chatbot_demo.py --purge --confirm-purge DEMO-CHATBOT-2026   # delete the demo only
 
 WHAT IS REAL AND WHAT IS DEMO
 * FAOSTAT national values (CH4 kt, harvested area, years, source, flag) are NOT copied into any
@@ -27,7 +29,16 @@ SAFETY
   SUPABASE_URL / SUPABASE_DB_URL to the local stack explicitly.
 * Passwords come only from the process environment and are never printed.
 * Re-running creates nothing twice (natural keys: organization_code, farm_code, plot_code,
-  season_code, batch_code, activity type + time).
+  season_code, batch_code, activity type + time; the Carbon Engine reuses a result whose input
+  hash is unchanged; M05 replaces a season's stored outcomes).
+
+PURGE (Round 18): `--purge` deletes ONLY the demo organization `DEMO-CHATBOT-2026`, its farms,
+plots, seasons and everything under them (activities, Carbon results, stored recommendations), and
+the two `@agricarbon-demo.local` accounts (their Q&A rate-limit rows go with them). One Postgres
+transaction over SUPABASE_DB_URL. It REFUSES, deleting nothing, when any guarded row is not demo
+data: a member, farm or farm member outside the demo set, a demo account with a membership
+elsewhere, or a row the seed never creates (MRV cases, knowledge sources/approvals, benchmark
+snapshots, data grants, ingestion batches). `--dry-run` runs the same statements and rolls back.
 """
 from __future__ import annotations
 
@@ -337,18 +348,103 @@ class Seeder:
         return 0 if ok else 1
 
 
+DEMO_EMAILS = (FARMER_EMAIL, MANAGER_EMAIL)
+#: (label, SQL) checks that must all return 0 before anything is deleted. %(org)s / %(users)s bound.
+PURGE_GUARDS = (
+    ("members outside the demo accounts", "select count(*) from organization_memberships where organization_id = %(org)s "
+                                          "and not (user_id = any(%(users)s))"),
+    ("farms not DEMO-CB-*", "select count(*) from farms where cooperative_id = %(org)s and farm_code not like 'DEMO-CB-%%'"),
+    ("farm members outside the demo accounts", "select count(*) from farm_members fm join farms f on f.id = fm.farm_id "
+                                               "where f.cooperative_id = %(org)s and not (fm.user_id = any(%(users)s))"),
+    ("demo accounts in another organization", "select count(*) from organization_memberships where user_id = any(%(users)s) "
+                                              "and organization_id <> %(org)s"),
+    ("demo accounts on a non-demo farm", "select count(*) from farm_members fm join farms f on f.id = fm.farm_id "
+                                         "where fm.user_id = any(%(users)s) and f.cooperative_id <> %(org)s"),
+    ("MRV cases", "select count(*) from mrv_cases where organization_id = %(org)s"),
+    ("knowledge sources", "select count(*) from knowledge_sources where organization_id = %(org)s "
+                          "or farm_id in (select id from farms where cooperative_id = %(org)s)"),
+    ("knowledge approvals by demo accounts", "select (select count(*) from knowledge_sources where approved_by = any(%(users)s)) "
+                                             "+ (select count(*) from knowledge_documents where approved_by = any(%(users)s))"),
+    ("benchmark snapshots", "select count(*) from benchmark_snapshots where organization_id = %(org)s"),
+    ("data grants", "select count(*) from organization_data_grants where grantee_organization_id = %(org)s "
+                    "or source_organization_id = %(org)s"),
+    ("ingestion batches", "select count(*) from ingestion_batches where organization_id = %(org)s"),
+    ("activities not tagged [DEMO-R17]", "select count(*) from activities a join production_batches b on b.id = a.production_batch_id "
+                                         "join crop_seasons s on s.id = b.crop_season_id join plots p on p.id = s.plot_id "
+                                         "join farms f on f.id = p.farm_id where f.cooperative_id = %(org)s "
+                                         "and coalesce(a.note, '') not like '[DEMO-R17]%%'"),
+)
+_DEMO_BATCHES = ("select b.id from production_batches b join crop_seasons s on s.id = b.crop_season_id "
+                 "join plots p on p.id = s.plot_id join farms f on f.id = p.farm_id where f.cooperative_id = %(org)s")
+#: Deletion order: RESTRICT references first, then cascades from seasons / farms / org / users.
+PURGE_STEPS = (
+    ("recommendations", f"delete from recommendations where production_batch_id in ({_DEMO_BATCHES})"),
+    ("resource_metric_snapshots", f"delete from resource_metric_snapshots where production_batch_id in ({_DEMO_BATCHES})"),
+    ("benchmark_snapshot_members", f"delete from benchmark_snapshot_members where production_batch_id in ({_DEMO_BATCHES})"),
+    ("crop_seasons (+ batches, activities, details, Carbon results, stored recommendations)",
+     "delete from crop_seasons where plot_id in (select p.id from plots p join farms f on f.id = p.farm_id "
+     "where f.cooperative_id = %(org)s)"),
+    ("farms (+ plots, farm members)", "delete from farms where cooperative_id = %(org)s"),
+    ("organizations (+ memberships)", "delete from organizations where id = %(org)s"),
+    ("auth.users (+ profiles, sessions, Q&A rate-limit rows)", "delete from auth.users where id = any(%(users)s)"),
+)
+
+
+def purge(db_url: str, *, dry_run: bool) -> int:
+    import psycopg
+
+    with psycopg.connect(db_url) as conn, conn.cursor() as cur:
+        cur.execute("select id from organizations where organization_code = %s", (ORG_CODE,))
+        rows = cur.fetchall()
+        cur.execute("select id from auth.users where email = any(%s)", (list(DEMO_EMAILS),))
+        users = [r[0] for r in cur.fetchall()]
+        if not rows and not users:
+            print("PURGE: nothing to delete (demo organization and accounts absent)")
+            return 0
+        if len(rows) > 1:
+            print("PURGE REFUSED: more than one organization has the demo code")
+            return 1
+        params = {"org": rows[0][0] if rows else None, "users": users}
+        bad = []
+        for label, sql in PURGE_GUARDS:
+            cur.execute(sql, params)
+            if cur.fetchone()[0]:
+                bad.append(label)
+        if bad:
+            print("PURGE REFUSED (nothing deleted): non-demo rows are attached: " + "; ".join(bad))
+            conn.rollback()
+            return 1
+        print(f"=== purge {ORG_CODE} {'(DRY RUN: rolled back) ' if dry_run else ''}===")
+        for label, sql in PURGE_STEPS:
+            cur.execute(sql, params)
+            print(f"  {label}: {cur.rowcount}")
+        if dry_run:
+            conn.rollback()
+            print("PURGE DRY RUN DONE (rolled back, nothing deleted)")
+        else:
+            conn.commit()
+            print("PURGE DONE")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--hosted-ref")
     parser.add_argument("--approval-ref")
+    parser.add_argument("--purge", action="store_true", help="delete ONLY the demo organization and accounts")
+    parser.add_argument("--confirm-purge", help=f"must be {ORG_CODE} to purge for real (not needed with --dry-run)")
     args = parser.parse_args(argv)
     from infrastructure.config import load_settings
 
     settings = load_settings()
     url, _ = settings.require_supabase()
     check_target(url, settings.supabase_db_url or "", args.hosted_ref, args.approval_ref)
+    if args.purge:
+        if not args.dry_run and args.confirm_purge != ORG_CODE:
+            sys.exit(f"refusing: a real purge needs --confirm-purge {ORG_CODE}")
+        return purge(settings.supabase_db_url or "", dry_run=args.dry_run)
     seeder = Seeder(dry_run=args.dry_run)
     return seeder.verify() if args.verify else seeder.run()
 

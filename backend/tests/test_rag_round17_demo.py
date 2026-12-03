@@ -28,7 +28,7 @@ from reference_data import faostat_vn_rice
 from reference_data.faostat_vn_rice import ReferenceDataError, load_faostat_vn_rice, parse_rows
 from tests.fixtures.rag_fakes import (SEASON_ID, FakeCarbonCalculator, FakeFactsSource, FakeGenerator, FakeRetriever,
                                       FakeScopeResolver, public_chunk)
-from tests.test_rag_qa import Carbon, Llm, Reader, gate
+from tests.test_rag_qa import ACTOR, Carbon, Llm, Reader, gate
 from tests.test_rag_read_only_tier_lock import AUTH, URL, Tripwire, client
 
 CARBON = {"calculation_id": "calc-1", "scenario": "as_recorded", "total_co2e_kg": 2900.0, "input_hash": "h1",
@@ -216,15 +216,19 @@ def test_rule_flag_only_true(value, expected):
     assert rule_recommendations_enabled_from_env(env) is expected
 
 
+RULE_USERS = frozenset({ACTOR})
+OTHER_USER = "77777777-7777-4777-8777-777777777777"
+
+
 def _rules_service(**kwargs) -> RagQuestionService:
     return RagQuestionService(carbon_service=Carbon(), write_gate=gate(), action_tier_enabled=False,
-                              rule_recommendations_enabled=True, **kwargs)
+                              rule_recommendation_user_ids=RULE_USERS, **kwargs)
 
 
 def test_rule_mode_answers_recommend_with_stored_signals_and_no_model():
     llm = Llm({"status": "generated", "answer": "x"})
     service = RagQuestionService(carbon_service=Carbon(), llm_client=llm, write_gate=gate(),
-                                 action_tier_enabled=False, rule_recommendations_enabled=True)
+                                 action_tier_enabled=False, rule_recommendation_user_ids=RULE_USERS)
     body = service.answer(reader=Reader(), crop_season_id=SEASON_ID,
                           question=QuestionInput(question="Tôi nên làm gì để giảm phát thải?",
                                                  intent=RagIntent.RECOMMEND))
@@ -236,7 +240,7 @@ def test_rule_mode_answers_recommend_with_stored_signals_and_no_model():
 
 def test_rule_mode_still_needs_write_authority():
     service = RagQuestionService(carbon_service=Carbon(), write_gate=gate(allow=False), action_tier_enabled=False,
-                                 rule_recommendations_enabled=True)
+                                 rule_recommendation_user_ids=RULE_USERS)
     with pytest.raises(RagAccessDenied):
         service.answer(reader=Reader(), crop_season_id=SEASON_ID,
                        question=QuestionInput(question="Tôi nên làm gì?", intent=RagIntent.RECOMMEND))
@@ -255,7 +259,7 @@ def test_rule_mode_without_stored_signals_says_there_is_none():
 ])
 def test_rule_mode_keeps_what_if_and_preview_locked_before_any_read(question):
     service = RagQuestionService(carbon_service=Tripwire("carbon"), write_gate=gate(), action_tier_enabled=False,
-                                 rule_recommendations_enabled=True)
+                                 rule_recommendation_user_ids=RULE_USERS)
     with pytest.raises(ActionTierDisabled):
         service.answer(reader=Tripwire("reader"), crop_season_id=SEASON_ID, question=question)
 
@@ -298,6 +302,7 @@ def test_factory_with_the_rule_flag_never_loads_a_provider(monkeypatch, caplog):
     monkeypatch.setattr(llm_client, "build_llm_client", refuse)
     monkeypatch.delenv("RAG_QA_ACTION_TIER_ENABLED", raising=False)
     monkeypatch.setenv("RAG_QA_RULE_RECOMMENDATIONS_ENABLED", "true")
+    monkeypatch.setenv("RAG_QA_RULE_RECOMMENDATIONS_USER_IDS", ACTOR)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "not-a-real-key")
     with caplog.at_level(logging.INFO, logger="agricarbon.rag"):
         service = rag_qa.build_question_service(carbon_service=Carbon(), write_gate=gate())
@@ -335,3 +340,82 @@ def test_answer_text_rounds_only_listed_units(value, unit, text):
     fact = GroundedFact(fact_id="x.y", kind=FactKind.CARBON_TOTAL, value=value, unit=unit, source="t")
     assert format_fact(fact) == text
     assert fact.value == value  # the fact itself keeps the exact stored value
+
+
+# -- Round 18: rule recommendations only for listed accounts ------------------------------------
+
+class OnlyAuthReader:
+    """Answers the Auth check and trips on anything else: a refused caller reads nothing."""
+    def __init__(self, user):
+        self.user = user
+
+    def user_id(self):
+        return self.user
+
+    def __getattr__(self, name):
+        raise AssertionError(f"{name} read for a refused account")
+
+
+class CountingLimiter:
+    def __init__(self):
+        self.calls = 0
+
+    def consume(self, *_a, **_k):
+        self.calls += 1
+
+
+def test_an_unlisted_account_gets_the_same_refusal_and_uses_no_quota():
+    limiter = CountingLimiter()
+    service = RagQuestionService(carbon_service=Tripwire("carbon"), write_gate=gate(), action_tier_enabled=False,
+                                 rule_recommendation_user_ids=RULE_USERS, rate_limiter=limiter,
+                                 allowed_user_ids=frozenset({ACTOR, OTHER_USER}))
+    with pytest.raises(ActionTierDisabled):
+        service.answer(reader=OnlyAuthReader(OTHER_USER), crop_season_id=SEASON_ID,
+                       question=QuestionInput(question="Tôi nên làm gì?", intent=RagIntent.RECOMMEND))
+    assert limiter.calls == 0
+    assert service.rule_recommendations_for(ACTOR) and not service.rule_recommendations_for(OTHER_USER)
+
+
+def test_a_listed_account_outside_the_cohort_never_gets_rule_answers():
+    service = RagQuestionService(carbon_service=Carbon(), write_gate=gate(), action_tier_enabled=False,
+                                 rule_recommendation_user_ids=frozenset({ACTOR, OTHER_USER}),
+                                 allowed_user_ids=frozenset({ACTOR}))
+    assert service.rule_recommendation_users == 1 and not service.rule_recommendations_for(OTHER_USER)
+
+
+def test_an_unlisted_cohort_member_still_reads_normally():
+    service = RagQuestionService(carbon_service=Carbon(), write_gate=gate(), action_tier_enabled=False,
+                                 rule_recommendation_user_ids=frozenset({OTHER_USER}))
+    body = service.answer(reader=Reader(), crop_season_id=SEASON_ID,
+                          question=QuestionInput(question="Vụ này thu hoạch được bao nhiêu?", intent=RagIntent.EXPLAIN))
+    assert body["provenance"]["llm_calls"] == 0 and body["status"] != "error"
+
+
+@pytest.mark.parametrize("env, expected", [
+    ({}, frozenset()),
+    ({"RAG_QA_RULE_RECOMMENDATIONS_USER_IDS": ACTOR}, frozenset()),          # master switch off
+    ({"RAG_QA_RULE_RECOMMENDATIONS_ENABLED": "true"}, frozenset()),          # no account listed
+    ({"RAG_QA_RULE_RECOMMENDATIONS_ENABLED": "true",
+      "RAG_QA_RULE_RECOMMENDATIONS_USER_IDS": f" {ACTOR} , {OTHER_USER},"}, frozenset({ACTOR, OTHER_USER})),
+])
+def test_rule_user_env(env, expected):
+    assert rag_qa.rule_recommendation_users_from_env(env) == expected
+
+
+@pytest.mark.parametrize("value", ["*", f"{ACTOR},*", "not-a-uuid"])
+def test_rule_user_env_refuses_wildcards_and_garbage(value):
+    with pytest.raises(ValueError):
+        rag_qa.rule_recommendation_users_from_env({"RAG_QA_RULE_RECOMMENDATIONS_ENABLED": "true",
+                                                   "RAG_QA_RULE_RECOMMENDATIONS_USER_IDS": value})
+
+
+def test_factory_with_the_switch_but_no_accounts_stays_off(monkeypatch, caplog):
+    monkeypatch.delenv("RAG_QA_ACTION_TIER_ENABLED", raising=False)
+    monkeypatch.setenv("RAG_QA_RULE_RECOMMENDATIONS_ENABLED", "true")
+    monkeypatch.delenv("RAG_QA_RULE_RECOMMENDATIONS_USER_IDS", raising=False)
+    with caplog.at_level(logging.INFO, logger="agricarbon.rag"):
+        service = rag_qa.build_question_service(carbon_service=Tripwire("carbon"), write_gate=gate())
+    assert service.rule_recommendations_enabled is False
+    lines = [r.getMessage() for r in caplog.records]
+    assert "rag_question_service tier=read_only provider=not_loaded" in lines
+    assert not any("rag_alert" in line for line in lines)

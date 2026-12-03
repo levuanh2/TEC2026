@@ -36,7 +36,8 @@ PILOT_ENV = {
     "SUPABASE_DB_URL": SECRET_DB_URL,
 }
 CLEARED = ("AGRICARBON_EF_CONFIG", "RAG_QA_ACTION_TIER_ENABLED", "RAG_LLM_PROVIDER", "RAG_LLM_API_KEY", "GEMINI_API_KEY",
-           "DEEPSEEK_API_KEY", "RAG_RETRIEVAL_MIN_FUSED_SCORE")
+           "DEEPSEEK_API_KEY", "RAG_RETRIEVAL_MIN_FUSED_SCORE", "RAG_QA_RULE_RECOMMENDATIONS_ENABLED",
+           "RAG_QA_RULE_RECOMMENDATIONS_USER_IDS")
 
 
 @pytest.fixture
@@ -167,3 +168,49 @@ def test_a_failing_service_factory_reports_the_type_only(pilot_env, tmp_path, mo
     monkeypatch.setattr(rag_qa, "build_question_service", boom)
     code, text = run(tmp_path)
     assert code == 1 and "the service factory failed: RuntimeError" in text and "never-print" not in text
+
+
+# -- Round 18: rule recommendations only for listed, approved accounts --------------------------
+
+USER_OUTSIDE = "99999999-8888-4777-8666-555555555555"
+
+
+def test_rule_recommendations_off_by_default(pilot_env, tmp_path):
+    code, text = run(tmp_path)
+    assert code == 0 and "rule_recommendations=off" in text and "rule_recommendation_users=0" in text
+
+
+def test_rule_recommendations_for_one_listed_account_pass(pilot_env, tmp_path):
+    pilot_env.setenv("RAG_QA_RULE_RECOMMENDATIONS_ENABLED", "true")
+    pilot_env.setenv("RAG_QA_RULE_RECOMMENDATIONS_USER_IDS", USER_A)
+    approved = tmp_path / "rules.txt"
+    approved.write_text(USER_A + "\n", encoding="utf-8")
+    code, text = run(tmp_path, "--expect-rule-user-ids-file", str(approved))
+    assert code == 0, text
+    assert "rule_recommendations=on" in text and "rule_recommendation_users=1" in text
+    assert "rule_users_match_approved_set=yes" in text and USER_A not in text
+
+
+@pytest.mark.parametrize("ids, reason", [
+    ("", "no listed account is in the cohort"),
+    (USER_OUTSIDE, "not in the cohort"),
+    ("*", "the service factory failed"),
+])
+def test_rule_recommendations_misconfigured_fail(pilot_env, tmp_path, ids, reason):
+    pilot_env.setenv("RAG_QA_RULE_RECOMMENDATIONS_ENABLED", "true")
+    pilot_env.setenv("RAG_QA_RULE_RECOMMENDATIONS_USER_IDS", ids)
+    code, text = run(tmp_path)
+    assert code == 1 and reason in text, text
+
+
+def test_rule_accounts_must_equal_the_approved_set(pilot_env, tmp_path):
+    pilot_env.setenv("RAG_QA_RULE_RECOMMENDATIONS_ENABLED", "true")
+    pilot_env.setenv("RAG_QA_RULE_RECOMMENDATIONS_USER_IDS", f"{USER_A},{USER_B}")
+    approved = tmp_path / "rules.txt"
+    approved.write_text(USER_A, encoding="utf-8")
+    code, text = run(tmp_path, "--expect-rule-user-ids-file", str(approved))
+    assert code == 1 and "0 missing, 1 extra" in text
+    empty = tmp_path / "none.txt"
+    empty.write_text("", encoding="utf-8")
+    code, text = run(tmp_path, "--expect-rule-user-ids-file", str(empty))
+    assert code == 1 and "2 extra" in text

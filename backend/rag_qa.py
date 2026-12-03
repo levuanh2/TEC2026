@@ -426,12 +426,34 @@ ACTION_INTENTS: frozenset[RagIntent] = frozenset({RagIntent.RECOMMEND, RagIntent
 #: service READ-only (explain, compare, evidence, data_gap).
 ACTION_TIER_ENV = "RAG_QA_ACTION_TIER_ENABLED"
 RULE_RECOMMENDATIONS_ENV = "RAG_QA_RULE_RECOMMENDATIONS_ENABLED"
+#: Round 18: WHO gets the model-free RECOMMEND answers. Comma-separated Auth user ids, never "*":
+#: the master switch alone opens it for nobody, so the pilot cohort never gains it by accident.
+RULE_RECOMMENDATION_USERS_ENV = "RAG_QA_RULE_RECOMMENDATIONS_USER_IDS"
 
 
 def rule_recommendations_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
     """Only the exact value "true" (case-insensitive) opens model-free RECOMMEND answers."""
     env = os.environ if env is None else env
     return (env.get(RULE_RECOMMENDATIONS_ENV) or "").strip().lower() == "true"
+
+
+def rule_recommendation_users_from_env(env: Mapping[str, str] | None = None) -> frozenset[str]:
+    """The accounts that may get model-free RECOMMEND answers: empty unless the master switch is
+    "true" AND explicit UUIDs are listed. "*" or a value that is not a UUID makes start-up fail
+    (like a bad cohort), so a typo can never widen the audience."""
+    env = os.environ if env is None else env
+    raw = (env.get(RULE_RECOMMENDATION_USERS_ENV) or "").strip()
+    if raw == "*" or "*" in raw:
+        raise ValueError(f"{RULE_RECOMMENDATION_USERS_ENV} must list explicit user ids; '*' is not allowed")
+    ids: set[str] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part:
+            try:
+                ids.add(str(uuid.UUID(part)))
+            except ValueError:
+                raise ValueError(f"{RULE_RECOMMENDATION_USERS_ENV} must be comma-separated UUIDs") from None
+    return frozenset(ids) if rule_recommendations_enabled_from_env(env) else frozenset()
 
 
 #: What the panel says above the stored recommendations in the model-free RECOMMEND mode.
@@ -511,10 +533,15 @@ class RagQuestionService:
                  rate_limiter: question_rate_limit.QuestionRateLimiter | None = None,
                  allowed_user_ids: frozenset[str] | None = None,
                  deadline_seconds: float = QUESTION_DEADLINE_SECONDS, pg_budget: int = QA_PG_BUDGET,
-                 rule_recommendations_enabled: bool = False,
+                 rule_recommendation_user_ids: frozenset[str] = frozenset(),
                  reference: NationalReferenceStatistics | None = None) -> None:
         self._carbon = carbon_service
-        self._rule_recommendations_enabled = rule_recommendations_enabled
+        # Round 18: only these verified accounts (and only inside the cohort) get model-free
+        # RECOMMEND answers; empty = nobody, whatever else is configured.
+        rule_users = frozenset(str(uuid.UUID(u)) for u in rule_recommendation_user_ids)
+        if allowed_user_ids is not None:
+            rule_users &= frozenset(str(uuid.UUID(u)) for u in allowed_user_ids)
+        self._rule_recommendation_user_ids = rule_users
         self._reference = reference
         self._deadline_seconds = deadline_seconds
         # One per process (the service is long-lived): shared by every in-flight question.
@@ -539,7 +566,20 @@ class RagQuestionService:
 
     @property
     def rule_recommendations_enabled(self) -> bool:
-        return self._rule_recommendations_enabled
+        """True when SOME account may get model-free RECOMMEND answers (see `rule_recommendations_for`)."""
+        return bool(self._rule_recommendation_user_ids)
+
+    @property
+    def rule_recommendation_users(self) -> int:
+        return len(self._rule_recommendation_user_ids)
+
+    def rule_recommendations_for(self, user_id: str) -> bool:
+        """The ONE per-account decision, used by `answer` and by GET /v1/me's
+        `ai_qa_rule_recommendations`, so the web never offers what the server refuses."""
+        try:
+            return str(uuid.UUID(str(user_id))) in self._rule_recommendation_user_ids
+        except ValueError:
+            return False
 
     @property
     def rate_limited(self) -> bool:
@@ -592,19 +632,26 @@ class RagQuestionService:
         meter = UsageMeter()
         status, error_code = "error", None
         facts: CallerSeasonFactsSource | None = None
+        rule_only = False
         # L1 #103 A1: the whole question runs under one deadline and the Q&A share of the pg pool.
         limits = contextlib.ExitStack()
         limits.enter_context(request_deadline.bound(time.monotonic() + self._deadline_seconds))
         limits.enter_context(pg_pool.budget(self._pg_budget))
         try:
-            rule_only = (self._rule_recommendations_enabled and question.intent is RagIntent.RECOMMEND
-                         and question.mode is RagMode.ASK)
-            if not self._action_tier_enabled and not rule_only and (question.intent in ACTION_INTENTS
-                                                                    or question.mode is not RagMode.ASK):
+            rule_candidate = (bool(self._rule_recommendation_user_ids) and question.intent is RagIntent.RECOMMEND
+                              and question.mode is RagMode.ASK)
+            if not self._action_tier_enabled and not rule_candidate and (question.intent in ACTION_INTENTS
+                                                                         or question.mode is not RagMode.ASK):
                 # First statement: nothing is read, simulated, retrieved or generated, and the
                 # refusal is the same for every season, so it reveals nothing about scope.
                 raise ActionTierDisabled("the action tier is disabled on this server")
             verified_user_id = self._verify_caller(reader)
+            rule_only = rule_candidate and self.rule_recommendations_for(
+                verified_user_id if verified_user_id is not None else str(reader.user_id()))
+            if not self._action_tier_enabled and rule_candidate and not rule_only:
+                # Round 18: an account outside the rule list gets the SAME refusal as with the
+                # feature off, after the Auth check and before any quota, season or other read.
+                raise ActionTierDisabled("the action tier is disabled on this server")
             if self._rate_limiter is not None:
                 self._consume_question(verified_user_id, request_id)
             if question.mode is not RagMode.ASK:
@@ -627,7 +674,7 @@ class RagQuestionService:
             if llm is not None:
                 action = LlmActionGenerator(llm, meter)
             else:
-                action = RuleSignalsOnlyGenerator() if self._rule_recommendations_enabled else None
+                action = RuleSignalsOnlyGenerator() if rule_only else None
             orchestrator = RagOrchestrator(
                 retriever=LexicalKnowledgeRetriever(reader, self._retrieval),
                 generator=CapabilityRoutedGenerator(action=action),
@@ -658,14 +705,15 @@ class RagQuestionService:
         finally:
             left = request_deadline.remaining()
             limits.close()
-            tier = ("read_and_action" if self._action_tier_enabled
-                    else "read_and_rules" if self._rule_recommendations_enabled else "read_only")
+            # A rules-only question runs on the READ-only tier (no model can exist), so the monitoring
+            # tripwire `llm_calls_in_read_only` keeps covering it; `rules=1` marks it separately.
+            tier = "read_and_action" if self._action_tier_enabled else "read_only"
             logger.info(
                 "rag_question request_id=%s intent=%s mode=%s status=%s error=%s llm_calls=%s "
-                "input_tokens=%s output_tokens=%s cost_usd=%s llm_ms=%s total_ms=%s tier=%s",
+                "input_tokens=%s output_tokens=%s cost_usd=%s llm_ms=%s total_ms=%s tier=%s rules=%s",
                 request_id, question.intent, question.mode, status, error_code, meter.calls, meter.input_tokens,
                 meter.output_tokens, meter.cost_usd, meter.latency_ms, int((time.perf_counter() - started) * 1000),
-                tier)
+                tier, int(rule_only))
             if meter.calls and not self._action_tier_enabled:
                 # Impossible by construction (a READ-only service holds no provider client); a
                 # tripwire for monitoring (scripts/ops/rag_qa_log_summary.py), never expected.
@@ -841,14 +889,17 @@ def build_question_service(*, carbon_service: Any, write_gate: WriteGate | None,
     raw = (os.environ.get("RAG_RETRIEVAL_MIN_FUSED_SCORE") or "").strip()
     retrieval = RetrievalSettings(min_fused_score=float(raw)) if raw else RetrievalSettings()
     reference = load_reference_statistics()
-    rules = rule_recommendations_enabled_from_env()
+    rules = rule_recommendation_users_from_env()
+    if rule_recommendations_enabled_from_env() and not rules:
+        logger.warning("rag_question_features rule_recommendations_without_user_ids (feature stays off)")
     # A line of its own: the start-up line below is matched verbatim by monitoring (rag_qa_log_summary).
-    logger.info("rag_question_features rule_recommendations=%s reference_statistics=%s", rules, reference is not None)
+    logger.info("rag_question_features rule_recommendations=%s rule_recommendation_users=%s reference_statistics=%s",
+                bool(rules), len(rules), reference is not None)
     if not action_tier_enabled_from_env():
         logger.info("rag_question_service tier=read_only provider=not_loaded")
         return RagQuestionService(carbon_service=carbon_service, retrieval=retrieval, write_gate=write_gate,
                                   action_tier_enabled=False, rate_limiter=rate_limiter,
-                                  allowed_user_ids=allowed_user_ids, rule_recommendations_enabled=rules,
+                                  allowed_user_ids=allowed_user_ids, rule_recommendation_user_ids=rules,
                                   reference=reference)
 
     from infrastructure.llm_client import build_llm_client, load_llm_settings
@@ -860,7 +911,7 @@ def build_question_service(*, carbon_service: Any, write_gate: WriteGate | None,
     return RagQuestionService(carbon_service=carbon_service, llm_client=build_llm_client(settings),
                               retrieval=retrieval, write_gate=write_gate,
                               quota=build_quota_gate(load_quota_policy(), settings), rate_limiter=rate_limiter,
-                              allowed_user_ids=allowed_user_ids, rule_recommendations_enabled=rules,
+                              allowed_user_ids=allowed_user_ids, rule_recommendation_user_ids=rules,
                               reference=reference)
 
 

@@ -3,7 +3,8 @@ import { expect, test, type Page, type Response } from '@playwright/test'
 // Round 17 chatbot demo against a REAL backend + REAL local Supabase seeded by
 // scripts/demo/seed_chatbot_demo.py: real sign-in, JWT scope, RLS, Carbon Engine results, stored
 // M05 recommendations, FAOSTAT reference facts. Backend: RAG_QA_ENABLED=true, no provider, action
-// tier OFF, RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true; web: VITE_AI_QA_ENABLED=true,
+// tier OFF, RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true with RAG_QA_RULE_RECOMMENDATIONS_USER_IDS = the demo
+// FARMER only (Round 18: the manager is in the cohort but not in that list); web: VITE_AI_QA_ENABLED=true,
 // VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED=true. LOCAL isolated stack only, never production.
 const farmer = { email: process.env.DEMO_E2E_FARMER_EMAIL, password: process.env.DEMO_E2E_FARMER_PASSWORD }
 const manager = { email: process.env.DEMO_E2E_MANAGER_EMAIL, password: process.env.DEMO_E2E_MANAGER_PASSWORD }
@@ -61,6 +62,10 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
       await page.goto(`/farmer/crop-seasons/${season}`)
       const panel = page.locator('section.aiq')
       await expect(panel.getByRole('heading', { name: 'Hỏi đáp về vụ này' })).toBeVisible()
+      // Round 18: a listed account sees the rules variant of the A11 notice
+      const note = panel.getByRole('note', { name: 'Thông báo quyền riêng tư' })
+      await expect(note).toContainText('Gợi ý hành động')
+      await expect(note).not.toContainText('chưa cung cấp khuyến nghị canh tác tự động')
 
       // 1. season data
       const yieldQ = await ask(page, 'Vụ này thu hoạch được bao nhiêu?')
@@ -134,9 +139,23 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
       const panel = page.locator('section.aiq')
       await expect(panel.getByRole('heading', { name: 'Hỏi đáp về vụ này' })).toBeVisible()
       await expect(panel.getByLabel('Gợi ý hành động', { exact: true })).toHaveCount(0)
+      await expect(panel.getByRole('note', { name: 'Thông báo quyền riêng tư' }))
+        .toContainText('chưa cung cấp khuyến nghị canh tác tự động')
       const res = await ask(page, 'Tóm tắt số liệu của vụ này')
       expect(res.response.status()).toBe(200)
       expect(res.body.provenance.llm_calls).toBe(0)
+      // Round 18: a cohort account outside RAG_QA_RULE_RECOMMENDATIONS_USER_IDS gets the locked tier, even by API
+      const token = await page.evaluate(() => {
+        const key = Object.keys(localStorage).find((k) => k.startsWith('sb-') && k.endsWith('-auth-token'))
+        return key ? JSON.parse(localStorage.getItem(key)!).access_token : ''
+      })
+      const direct = await page.request.post(`${process.env.DEMO_E2E_API_BASE}/v1/crop-seasons/${neighbourSeason}/questions`, {
+        headers: { Authorization: `Bearer ${token}` }, data: { question: 'Tôi nên làm gì?', intent: 'recommend' },
+      })
+      expect(direct.status()).toBe(503)
+      expect((await direct.json()).detail.error.code).toBe('action_tier_disabled')
+      const me = await page.request.get(`${process.env.DEMO_E2E_API_BASE}/v1/me`, { headers: { Authorization: `Bearer ${token}` } })
+      expect(await me.json()).toMatchObject({ ai_qa_available: true, ai_qa_rule_recommendations: false })
       await shot(page, `${viewport.name}-manager-summary`)
     })
   })

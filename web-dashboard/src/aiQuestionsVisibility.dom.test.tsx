@@ -109,6 +109,16 @@ describe('/v1/me mapping (real toCurrentUser) and the routing hint', () => {
     localStorage.setItem('agricarbon.viewer.v1', JSON.stringify({ userId: 'qa-1', role: 'farmer', organizationId: 'org-1', aiQaAvailable: true }))
     expect(realMe.readViewerHint('qa-1')).not.toHaveProperty('aiQaAvailable')
   })
+
+  it.each([
+    [true, true, true], [true, false, false], [false, true, false], [true, 'true', false], [undefined, true, false],
+  ])('Round 18: ai_qa_available %s + ai_qa_rule_recommendations %s -> aiQaRuleRecommendations %s', (qa, rules, expected) => {
+    const viewer = realMe.toCurrentUser(farmerMe('qa-1', { ai_qa_available: qa, ai_qa_rule_recommendations: rules }) as never)
+    expect(viewer.aiQaRuleRecommendations === true).toBe(expected)
+    if (!expected) expect('aiQaRuleRecommendations' in viewer).toBe(false)
+    realMe.writeViewerHint('qa-1', viewer)
+    expect(localStorage.getItem('agricarbon.viewer.v1') ?? '').not.toContain('aiQaRuleRecommendations')
+  })
 })
 
 describe('who sees the panel', () => {
