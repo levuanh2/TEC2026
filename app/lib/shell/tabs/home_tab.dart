@@ -137,11 +137,10 @@ class _HomeTabState extends State<HomeTab> {
                 message: s.softError!,
               ),
             ),
-          const BrandEntrance(child: BrandFieldBanner()),
-          const SizedBox(height: AppSpacing.lg),
           _Greeting(snapshot: s),
           const SizedBox(height: AppSpacing.md),
-          _ContextCard(snapshot: s, onChange: _a.openContextPicker),
+          BrandEntrance(
+              child: _ContextCard(snapshot: s, onChange: _a.openContextPicker)),
           const SizedBox(height: AppSpacing.md),
           if (s.todo != null) ...[
             _TodoCard(todo: s.todo!, onTap: () => _onTodoTap(s.todo!)),
@@ -226,6 +225,8 @@ class _Greeting extends StatelessWidget {
   }
 }
 
+/// Khối tiêu điểm của Trang chủ: đang làm ở hộ / thửa / vụ nào. Dòng slogan
+/// nằm ở đây như một dòng mở đầu nhỏ — thương hiệu, không phải số liệu.
 class _ContextCard extends StatelessWidget {
   const _ContextCard({required this.snapshot, required this.onChange});
   final HomeSnapshot snapshot;
@@ -237,64 +238,106 @@ class _ContextCard extends StatelessWidget {
     final farm = snapshot.farm;
     final plot = snapshot.plot;
     final season = snapshot.season;
+    final chosen = farm != null && season != null;
 
-    if (farm == null || season == null) {
-      return AppCard(
-        variant: AppCardVariant.highlight,
-        onTap: onChange,
-        child: Row(
-          children: [
-            const Icon(Icons.location_searching, color: AppColors.primary),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Chọn ruộng & vụ canh tác', style: text.titleSmall),
-                  const SizedBox(height: 2),
-                  Text(
-                    farm == null
-                        ? 'Chưa chọn hộ / thửa / vụ nào'
-                        : 'Đã chọn hộ ${farm.farmCode} — chọn tiếp thửa và vụ',
-                    style: text.labelSmall
-                        ?.copyWith(color: AppColors.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppColors.textSecondary),
-          ],
+    final eyebrow = Row(children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: const BoxDecoration(
+            color: AppColors.brandGold, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: AppSpacing.xs),
+      Flexible(
+        child: Text(
+          AppBrand.slogan,
+          style: text.labelSmall?.copyWith(
+              color: AppColors.onHeaderSecondary, fontWeight: FontWeight.w600),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-      );
-    }
+      ),
+    ]);
 
-    return AppCard(
+    return FocalPanel(
       onTap: onChange,
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.grass_outlined, color: AppColors.primary),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Đang làm ở', style: text.labelSmall),
-                Text(
-                  '${farm.farmName} › ${plot?.name ?? '—'} › ${season.seasonCode}',
-                  style: text.titleSmall,
+          eyebrow,
+          const SizedBox(height: AppSpacing.md),
+          if (chosen) ...[
+            Text('Đang làm ở',
+                style: text.labelMedium
+                    ?.copyWith(color: AppColors.onHeaderSecondary)),
+            const SizedBox(height: 2),
+            Text(
+              season.seasonCode,
+              style: text.headlineMedium?.copyWith(
+                  color: AppColors.onHeaderPrimary,
+                  fontWeight: FontWeight.w800,
+                  height: 1.2),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: AppSpacing.xxs),
+            Row(children: [
+              const Icon(Icons.grass_outlined,
+                  size: 16, color: AppColors.onHeaderSecondary),
+              const SizedBox(width: AppSpacing.xxs),
+              Expanded(
+                child: Text(
+                  '${farm.farmName} › ${plot?.name ?? '—'}',
+                  style: text.bodyMedium
+                      ?.copyWith(color: AppColors.onHeaderSecondary),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-              ],
+              ),
+            ]),
+          ] else ...[
+            Text('Chọn ruộng & vụ canh tác',
+                style: text.titleLarge
+                    ?.copyWith(color: AppColors.onHeaderPrimary)),
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              farm == null
+                  ? 'Chưa chọn hộ / thửa / vụ nào'
+                  : 'Đã chọn hộ ${farm.farmCode} — chọn tiếp thửa và vụ',
+              style:
+                  text.bodyMedium?.copyWith(color: AppColors.onHeaderSecondary),
             ),
-          ),
-          TextButton(onPressed: onChange, child: const Text('Đổi')),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          chosen
+              ? OutlinedButton.icon(
+                  onPressed: onChange,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.onHeaderPrimary,
+                    side: const BorderSide(color: Color(0x47FFFFFF)),
+                  ),
+                  icon: const Icon(Icons.swap_horiz, size: 18),
+                  label: const Text('Đổi'),
+                )
+              : FilledButton.icon(
+                  onPressed: onChange,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.brandGold,
+                    foregroundColor: AppColors.textPrimary,
+                    minimumSize: const Size(kMinTouchTarget, kMinTouchTarget),
+                    shape: const RoundedRectangleBorder(
+                        borderRadius: AppRadii.allField),
+                  ),
+                  icon: const Icon(Icons.location_searching, size: 18),
+                  label: const Text('Chọn ngay'),
+                ),
         ],
       ),
     );
   }
 }
 
+/// "Việc nên làm": thẻ vàng lúa — cùng ngữ nghĩa "bạn cần làm việc này" với web.
 class _TodoCard extends StatelessWidget {
   const _TodoCard({required this.todo, required this.onTap});
   final HomeTodo todo;
@@ -333,30 +376,64 @@ class _TodoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final c = _content;
-    return AppCard(
-      variant: AppCardVariant.highlight,
-      onTap: onTap,
-      child: Row(
-        children: [
-          Icon(c.icon, color: AppColors.primary),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Việc nên làm', style: text.labelSmall),
-                Text(c.title, style: text.titleSmall),
-                const SizedBox(height: 2),
-                Text(
-                  c.hint,
-                  style:
-                      text.labelSmall?.copyWith(color: AppColors.textSecondary),
-                ),
-              ],
-            ),
+    return Material(
+      color: AppColors.grainSurface,
+      borderRadius: AppRadii.allCard,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: AppRadii.allCard,
+            border: Border.all(color: const Color(0x66E0A21B)),
           ),
-          const Icon(Icons.chevron_right, color: AppColors.primary),
-        ],
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppColors.brandGold,
+                    borderRadius: BorderRadius.circular(AppRadii.sm),
+                  ),
+                  child: Icon(c.icon, color: AppColors.textPrimary),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Việc nên làm',
+                        style: text.labelSmall?.copyWith(
+                            color: AppColors.grainInk,
+                            fontWeight: FontWeight.w700)),
+                    Text(c.title, style: text.titleMedium),
+                    const SizedBox(height: 2),
+                    Text(
+                      c.hint,
+                      style: text.labelSmall
+                          ?.copyWith(color: AppColors.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              ExcludeSemantics(
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: const BoxDecoration(
+                      color: AppColors.textPrimary, shape: BoxShape.circle),
+                  child: const Icon(Icons.arrow_forward,
+                      size: 18, color: AppColors.onHeaderPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -408,13 +485,10 @@ class _QuickLogGrid extends StatelessWidget {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: AppSpacing.sm,
               crossAxisSpacing: AppSpacing.sm,
-              childAspectRatio: columns == 1 ? 4.2 : 2.4,
+              childAspectRatio: columns == 1 ? 3.6 : 1.45,
               children: [
                 for (final item in _items)
                   AppCard(
-                    tone: item.activityType == null
-                        ? AppTone.info
-                        : activityTone(item.activityType),
                     onTap: () {
                       final type = item.activityType;
                       if (type == null) {
@@ -423,23 +497,27 @@ class _QuickLogGrid extends StatelessWidget {
                         onActivity(type);
                       }
                     },
-                    child: Row(
-                      children: [
-                        AppIconTile(
-                            icon: item.icon,
-                            tone: item.activityType == null
-                                ? AppTone.info
-                                : activityTone(item.activityType),
-                            size: 32),
-                        const SizedBox(width: AppSpacing.xs),
-                        Flexible(
-                          child: Text(
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AppIconTile(
+                              icon: item.icon,
+                              tone: item.activityType == null
+                                  ? AppTone.info
+                                  : activityTone(item.activityType),
+                              size: 44),
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
                             item.label,
-                            style: Theme.of(context).textTheme.titleSmall,
+                            style: Theme.of(context).textTheme.titleMedium,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
               ],

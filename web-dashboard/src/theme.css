@@ -193,42 +193,117 @@
 :where(main):focus { outline: none; }
 
 
-/* User-approved 2026-11 visual palette. Keep in the shared theme so lazy
- * Farmer CSS cannot reset the palette after the Management shell mounts.
- * Warning/error/positive roles above retain their established meanings. */
+/* =========================================================================
+   "Phù Sa" (approved 2026-12). Replaces the 2026-11 green-on-green palette.
+
+   One loud surface per page — the dark forest focal panel — and everything
+   else on neutral paper with near-black ink, so the figure that matters is
+   found in one look. Ripe-grain gold, taken from the logo's rice ear, marks
+   "you are here / bottleneck" and nothing else. The leaf green is the primary
+   action. Kept in the shared theme so lazy Farmer CSS cannot reset it.
+
+   Contrast (measured): ink on paper 17.1:1, ink-2 10.2:1, muted 5.2:1;
+   white on leaf 5.9:1; white on forest 12.6:1; control line on white 3.5:1.
+   ========================================================================= */
 :root {
-  --ac-paper: #f7faf8;
-  --ac-ground: #f2f7f4;
-  --ac-workspace: #f7faf8;
+  --ac-paper: #f3f4f0;
+  --ac-ground: #f3f4f0;
+  --ac-workspace: #f3f4f0;
   --ac-elevated: #ffffff;
-  --ac-subtle: #edf4ef;
-  --ac-band: #e4eee8;
-  --ac-rule: #d9e5de;
-  --ac-rule-2: #c2d4c8;
-  --ac-ink: #183e32;
-  --ac-ink-2: #365448;
-  --ac-muted: #586d62;
-  --ac-sidebar: #164e3d;
-  --ac-sidebar-2: #103b30;
-  --ac-sidebar-active: #2b6652;
-  --ac-sidebar-marker: #e7cd82;
-  --ac-accent: #23664f;
-  --ac-accent-hover: #194d3c;
-  --ac-cta: #23664f;
-  --ac-cta-hover: #194d3c;
-  --ac-marker: #23664f;
-  --ac-work: #23664f;
-  --ac-work-strong: #1d5944;
-  --ac-work-soft: #e5f1e9;
-  --ac-radius-sm: 10px;
-  --ac-radius: 14px;
-  --ac-radius-lg: 18px;
-  --ac-dur: 180ms;
-  --ac-tint-leaf: #eaf3db;
-  --ac-tint-water: #e4f2f9;
-  --ac-tint-grain: #fff3d8;
-  --ac-tint-carbon: #e0f2ec;
-  --ac-tint-earth: #f5ece1;
-  --ac-tint-info: #edf0fa;
-  --ac-shadow: 0 4px 22px rgb(26 69 47 / 4%);
+  --ac-subtle: #f1f3ee;
+  --ac-band: #e6eae3;
+  --ac-rule: #e3e6e0;
+  --ac-rule-2: #cfd5cc;
+  --ac-rule-3: #8a958e;
+  --ac-control-line: #7f8a83;
+  --ac-control-line-strong: #66726b;
+  --ac-ink: #101915;
+  --ac-ink-2: #38463f;
+  --ac-muted: #5b6861;
+
+  /* the primary action and links: leaf green from the logo */
+  --ac-accent: #157347;
+  --ac-accent-hover: #0f5c38;
+  --ac-accent-deep: #0f5132;
+  --ac-accent-soft: #e5f1e8;
+  --ac-cta: #157347;
+  --ac-cta-hover: #0f5c38;
+  --ac-cta-ink: #ffffff;
+  --ac-marker: #101915;
+  --ac-work: #157347;
+  --ac-work-strong: #0f5132;
+  --ac-work-soft: #e5f1e8;
+  --ac-select: #fbf0d6;
+  --ac-select-rule: #e0a21b;
+  --ac-select-ink: #7a4f00;
+
+  /* the one dark surface per page */
+  --ac-forest: #0f3d2e;
+  --ac-forest-2: #0a2c21;
+  --ac-forest-ink: #ffffff;
+  --ac-forest-ink-2: #bfd3c8;
+  --ac-forest-line: rgb(255 255 255 / 10%);
+
+  /* ripe grain: "you are here", bottleneck, attention */
+  --ac-grain: #e0a21b;
+  --ac-grain-soft: #fbf0d6;
+  --ac-grain-ink: #7a4f00;
+
+  /* the rail is light now; the forest moved into the focal panel */
+  --ac-sidebar: #ffffff;
+  --ac-sidebar-2: #f8f9f6;
+  --ac-sidebar-ink: #101915;
+  --ac-sidebar-ink-2: #38463f;
+  --ac-sidebar-rule: #e3e6e0;
+  --ac-sidebar-active: #101915;
+  --ac-sidebar-marker: #e0a21b;
+  --ac-sidebar-selected: #101915;
+  --ac-sidebar-selected-line: #101915;
+
+  /* semantic roles: soft fill + dark ink + a line that clears 3:1 */
+  --ac-role-positive-bg: #e3f3ea;
+  --ac-role-positive-ink: #145c3d;
+  --ac-role-positive-line: #3e9a6e;
+  --ac-role-water-bg: #e6f0fb;
+  --ac-role-water-ink: #1d4f96;
+  --ac-role-water-line: #5b8fd6;
+  --ac-role-attention-bg: #fff2d6;
+  --ac-role-attention-ink: #6e4300;
+  --ac-role-attention-line: #b97a0a;
+  --ac-role-error-bg: #fdecea;
+  --ac-role-error-bg-strong: #f9d5d0;
+  --ac-role-error-ink: #8e1d14;
+  --ac-role-error-line: #d0473a;
+  --ac-role-info-bg: #eceffa;
+  --ac-role-info-ink: #33406a;
+  --ac-role-info-line: #6f7fc4;
+  --ac-warning: #8a5300;
+  --ac-warning-soft: #fff2d6;
+  --ac-danger: #b42318;
+  --ac-danger-deep: #8e1d14;
+  --ac-danger-soft: #fdecea;
+
+  /* domain inks (icons, never fills) */
+  --ac-water: #2f6fd0;
+  --ac-leaf: #157347;
+  --ac-soil: #6b5330;
+  --ac-straw: #7a5a12;
+  --ac-carbon: #0f3d2e;
+
+  --ac-radius-sm: 8px;
+  --ac-radius: 12px;
+  --ac-radius-lg: 16px;
+  --ac-dur: 160ms;
+  --ac-num: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --ac-mono: var(--ac-num);
+  --ac-scrim: rgb(16 25 21 / 40%);
+
+  /* kept for older rules: flat tints, no shadows on cards */
+  --ac-tint-leaf: #e5f1e8;
+  --ac-tint-water: #e6f0fb;
+  --ac-tint-grain: #fbf0d6;
+  --ac-tint-carbon: #e5f1e8;
+  --ac-tint-earth: #f2eee6;
+  --ac-tint-info: #eceffa;
+  --ac-shadow: none;
 }

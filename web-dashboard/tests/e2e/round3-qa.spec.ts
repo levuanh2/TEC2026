@@ -189,15 +189,17 @@ test('technical fields are disclosed, closed, and only in Management', async ({ 
 /* ----------------------------------------------- §8 visual system pass */
 
 /* Palette 2026-11 (user decision, docs/UI_REFRESH_2026_11.md): forest ink, CTA and markers are the
- * approved workspace palette, so Round 3's "no dark green text or rule" check is superseded. What it
- * protected stays: the workspace never becomes a dark green PANEL (content stays on light paper). */
-test('no dark green panel, no emoji and no serif in the workspace', async ({ page }) => {
+ * approved workspace palette, so Round 3's "no dark green text or rule" check is superseded.
+ * Phù Sa 2026-12 (user-approved, docs/UI_PHU_SA_2026_12.md): a page may carry ONE dark forest
+ * focal panel (`.ph-focal`) for its single most important figure. What this gate still protects:
+ * no other dark green panel, and never more than one per page. */
+test('at most one dark green panel (the focal panel), no emoji and no serif in the workspace', async ({ page }) => {
   test.setTimeout(180_000)
   for (const path of ALL) {
     await settle(page, path)
     const found = await page.evaluate(() => {
       const main = document.querySelector('main')
-      if (!main) return { green: ['no main element'], emoji: [] as string[], serif: [] as string[] }
+      if (!main) return { green: ['no main element'], focal: [] as string[], emoji: [] as string[], serif: [] as string[] }
       const els = Array.from(main.querySelectorAll('*')).slice(0, 4000)
       // TDMU institutional green is a dark BLUE-green (the sidebar family).
       // The yellow-green ink paired with the sanctioned pastel #E2F0CB is a
@@ -209,6 +211,7 @@ test('no dark green panel, no emoji and no serif in the workspace', async ({ pag
         return g > r + 18 && g < 130 && r + g + b > 20 && b >= r
       }
       const green: string[] = []
+      const focal: string[] = []
       const serif: string[] = []
       const mainBox = main.getBoundingClientRect()
       for (const el of els) {
@@ -216,7 +219,9 @@ test('no dark green panel, no emoji and no serif in the workspace', async ({ pag
         const box = el.getBoundingClientRect()
         // a panel: a dark green fill over at least half the workspace width and 120 px of height
         if (institutional(cs.backgroundColor) && box.width >= mainBox.width / 2 && box.height >= 120) {
-          green.push(`${el.tagName}.${String(el.className).slice(0, 40)}:backgroundColor`)
+          const label = `${el.tagName}.${String(el.className).slice(0, 40)}:backgroundColor`
+          if (el.classList.contains('ph-focal')) focal.push(label)
+          else green.push(label)
         }
         if (/serif/i.test(cs.fontFamily) && !/sans-serif/i.test(cs.fontFamily) && el.textContent?.trim()) {
           serif.push(`${el.tagName}.${String(el.className).slice(0, 40)}`)
@@ -229,9 +234,10 @@ test('no dark green panel, no emoji and no serif in the workspace', async ({ pag
           if (n.nodeType === 3 && emojiRe.test(n.nodeValue ?? '')) emoji.push((n.nodeValue ?? '').trim().slice(0, 24))
         }
       }
-      return { green: [...new Set(green)].slice(0, 5), emoji: [...new Set(emoji)].slice(0, 5), serif: [...new Set(serif)].slice(0, 5) }
+      return { green: [...new Set(green)].slice(0, 5), focal, emoji: [...new Set(emoji)].slice(0, 5), serif: [...new Set(serif)].slice(0, 5) }
     })
     expect(found.green, `dark green panel in main on ${path}`).toEqual([])
+    expect(found.focal.length, `focal panels on ${path}`).toBeLessThanOrEqual(1)
     expect(found.emoji, `emoji glyph on ${path}`).toEqual([])
     expect(found.serif, `serif type on ${path}`).toEqual([])
   }

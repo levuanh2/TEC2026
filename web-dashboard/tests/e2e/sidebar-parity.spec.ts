@@ -169,8 +169,9 @@ test('keyboard: Farmer Tab order walks brand, all six destinations, then the acc
   await open(page, '/farmer/carbon', FARMER_SIDE)
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Bỏ qua điều hướng, tới nội dung chính' })).toBeFocused()
-  // Palette 2026-11 (docs/UI_REFRESH_2026_11.md): the light marker is the rice-gold --ac-sidebar-marker.
-  const marker = await tokenColour(page, '--ac-sidebar-marker', 'aside.sidebar')
+  // Phù Sa 2026-12: the rail is light, so the ring is the workspace focus
+  // colour (≥3:1 on white); the grain marker is too light to be a ring there.
+  const marker = await tokenColour(page, '--ac-focus', 'aside.sidebar')
   const seen: string[] = []
   for (let i = 0; i < 8; i++) {
     await page.keyboard.press('Tab')
@@ -180,7 +181,6 @@ test('keyboard: Farmer Tab order walks brand, all six destinations, then the acc
     })
     expect(f.inSide).toBe(true)
     expect(f.ring).toBe('solid'); expect(f.w).toBeGreaterThanOrEqual(2)
-    // Light marker, not the workspace blue (~2:1 on forest) and not forest.
     expect(isInstitutionalGreen(f.color)).toBe(false)
     expect(f.color).toBe(marker)
     seen.push(f.name)

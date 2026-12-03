@@ -79,62 +79,111 @@ class BrandEntrance extends StatelessWidget {
   }
 }
 
-class BrandFieldBanner extends StatelessWidget {
-  const BrandFieldBanner({super.key});
+/// "Phù Sa": khối tiêu điểm DUY NHẤT của một màn — nền rừng tối với vân ruộng
+/// lúa nhìn từ trên cao (vẽ bằng nét, không dùng ảnh). Chỉ để chứa con số /
+/// bối cảnh quan trọng nhất; nội dung con tự dùng màu chữ sáng.
+class FocalPanel extends StatelessWidget {
+  const FocalPanel({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(AppSpacing.lg - 4),
+    this.onTap,
+  });
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return ClipRRect(
+    return Material(
+      color: AppColors.forest,
       borderRadius: BorderRadius.circular(AppRadii.xl),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              AppColors.leafSurface,
-              AppColors.primarySurface,
-              AppColors.waterSurface
-            ],
-          ),
-        ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
         child: Stack(children: [
-          Positioned.fill(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox(
-                width: 145,
-                child: ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (bounds) => const LinearGradient(
-                    colors: [Colors.transparent, Color(0x99FFFFFF)],
-                  ).createShader(bounds),
-                  child: Image.asset(AppBrand.riceImage,
-                      fit: BoxFit.cover,
-                      height: double.infinity,
-                      excludeFromSemantics: true),
-                ),
-              ),
+          const Positioned.fill(
+            child: ExcludeSemantics(
+              child: CustomPaint(painter: PaddyTexturePainter()),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('AGRICARBON · NÔNG HỘ',
-                  style: text.labelSmall?.copyWith(
-                      color: AppColors.primary, fontWeight: FontWeight.w600)),
-              const SizedBox(height: AppSpacing.xs),
-              Text(AppBrand.slogan,
-                  style: text.titleLarge?.copyWith(height: 1.5)),
-              const SizedBox(height: AppSpacing.xs),
-              Text('Chăm từng mùa vụ, vun đắp tương lai xanh.',
-                  style: text.bodySmall),
-            ]),
-          ),
+          Padding(padding: padding, child: child),
         ]),
       ),
     );
   }
+}
+
+/// Bờ ruộng + một con kênh, theo đúng hình vẽ của web (viewBox 800×300,
+/// căn phải, phủ kín). Thuần trang trí.
+class PaddyTexturePainter extends CustomPainter {
+  const PaddyTexturePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = math.max(size.width / 800, size.height / 300);
+    canvas.save();
+    canvas.translate(size.width - 800 * k, (size.height - 300 * k) / 2);
+    canvas.scale(k);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = const Color(0x13FFFFFF);
+    final path = Path();
+    for (final (x1, x2) in const [
+      (380.0, 360.0),
+      (470.0, 455.0),
+      (560.0, 548.0),
+      (640.0, 638.0),
+      (720.0, 726.0)
+    ]) {
+      path
+        ..moveTo(x1, 0)
+        ..lineTo(x2, 300);
+    }
+    for (final c in const [
+      [360.0, 52.0, 450.0, 46.0, 560.0, 60.0, 800.0, 50.0],
+      [357.0, 108.0, 470.0, 100.0, 590.0, 118.0, 800.0, 104.0],
+      [352.0, 164.0, 480.0, 158.0, 600.0, 170.0, 800.0, 160.0],
+      [348.0, 222.0, 470.0, 214.0, 610.0, 230.0, 800.0, 214.0],
+      [470.0, 108.0, 480.0, 126.0, 476.0, 148.0, 470.0, 164.0],
+      [640.0, 164.0, 650.0, 186.0, 648.0, 206.0, 642.0, 222.0],
+      [560.0, 0.0, 570.0, 20.0, 566.0, 38.0, 560.0, 52.0],
+    ]) {
+      path
+        ..moveTo(c[0], c[1])
+        ..cubicTo(c[2], c[3], c[4], c[5], c[6], c[7]);
+    }
+    canvas.drawPath(path, line);
+    final plot = Paint()..color = const Color(0x09FFFFFF);
+    for (final q in const [
+      [455.0, 164.0, 548.0, 170.0, 545.0, 222.0, 452.0, 216.0],
+      [638.0, 52.0, 724.0, 50.0, 726.0, 104.0, 640.0, 108.0],
+      [548.0, 222.0, 642.0, 222.0, 640.0, 300.0, 546.0, 300.0],
+    ]) {
+      canvas.drawPath(
+          Path()
+            ..moveTo(q[0], q[1])
+            ..lineTo(q[2], q[3])
+            ..lineTo(q[4], q[5])
+            ..lineTo(q[6], q[7])
+            ..close(),
+          plot);
+    }
+    canvas.drawPath(
+        Path()
+          ..moveTo(300, 300)
+          ..cubicTo(380, 240, 420, 200, 520, 190)
+          ..cubicTo(620, 180, 700, 150, 800, 120),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = const Color(0x47E0A21B));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class BrandLandscape extends StatelessWidget {
@@ -158,7 +207,7 @@ class BrandLandscape extends StatelessWidget {
               gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x66305037), Color(0xE8103B30)],
+            colors: [Color(0x660F3D2E), Color(0xEB0B2E22)],
           )),
         )),
         Padding(

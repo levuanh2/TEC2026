@@ -32,9 +32,10 @@ test('Farmer Home carries exactly one primary action and no competing blocks', a
   // Primary = filled button voice. Links and soft/ghost buttons are secondary.
   const primaries = main.locator('.fw-btn:not(.fw-btn--ghost):not(.fw-btn--soft):visible')
   expect(await primaries.count()).toBeLessThanOrEqual(1)
-  // Quick entry, performance snapshot, recommendations and the leaf check
-  // each have a page of their own now.
-  await expect(main.locator('.fw-quick')).toHaveCount(0)
+  // Performance snapshot, recommendations and the leaf check each have a page
+  // of their own. Phù Sa 2026-12 (user-approved) brings back ONE grid of
+  // quick-log tiles — tiles, not filled buttons, so the primary count holds.
+  await expect(main.locator('.fw-quick')).toHaveCount(1)
   await expect(main.locator('.fw-snap')).toHaveCount(0)
   await expect(main.locator('.fw-cvcard')).toHaveCount(0)
   await expect(main.getByText('Kiểm tra lá lúa')).toHaveCount(0)
