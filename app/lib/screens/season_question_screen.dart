@@ -15,6 +15,14 @@ import '../services/season_question_api.dart';
 const bool kSeasonQuestionsBuildEnabled =
     bool.fromEnvironment('AGRICARBON_AI_QA_ENABLED');
 
+/// Round 19: FAOSTAT reference statistics are a LOCAL-DEMO feature until the
+/// publication rights are verified (the server answers only when its operator
+/// configures the file). The suggestion is shown only in a build that sets
+/// `--dart-define=AGRICARBON_AI_QA_REFERENCE_STATISTICS=true` (parity with the
+/// web flag `VITE_AI_QA_REFERENCE_STATISTICS_ENABLED`).
+const bool kReferenceStatisticsBuildEnabled =
+    bool.fromEnvironment('AGRICARBON_AI_QA_REFERENCE_STATISTICS');
+
 /// Entry-point policy: build switch on AND the server says this account may ask.
 bool seasonQuestionsAvailable(
         {required bool buildEnabled, required MeProfile? me}) =>
@@ -37,7 +45,8 @@ const kQaPrivacyNotice =
     'Nếu câu trả lời sai hoặc hiển thị dữ liệu không thuộc về bạn, hãy ngừng sử dụng và báo cho quản trị viên HTX.';
 
 /// Round 18 variant for an account with stored rule recommendations (same as web
-/// `QA_PRIVACY_NOTICE_RULES`; PROPOSED wording, owner approval pending).
+/// `QA_PRIVACY_NOTICE_RULES`; direction accepted by the owner in Round 19: the
+/// notice follows the account's rights, the data-protection clauses unchanged).
 final kQaPrivacyNoticeRules = kQaPrivacyNotice.replaceFirst(
     'Hệ thống không gửi nội dung câu hỏi đến mô hình AI bên ngoài trong chế độ hiện tại và chưa cung cấp khuyến nghị canh tác tự động. ',
     'Hệ thống không gửi nội dung câu hỏi đến mô hình AI bên ngoài trong chế độ hiện tại. '
@@ -54,11 +63,13 @@ const kSeasonQuestionSuggestions = <(String, SeasonQuestionIntent)>[
     'Giải thích kết quả phát thải CO2e của vụ này',
     SeasonQuestionIntent.explain
   ),
-  (
-    'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?',
-    SeasonQuestionIntent.explain
-  ),
 ];
+
+/// Only with [kReferenceStatisticsBuildEnabled] (see there).
+const kFaostatSuggestion = (
+  'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?',
+  SeasonQuestionIntent.explain
+);
 const kSeasonActionSuggestion = (
   'Tôi nên làm gì để giảm phát thải cho vụ này?',
   SeasonQuestionIntent.recommend
@@ -188,6 +199,7 @@ class SeasonQuestionScreen extends StatefulWidget {
     required this.cropSeasonId,
     required this.seasonLabel,
     this.allowAction = false,
+    this.referenceStatistics = kReferenceStatisticsBuildEnabled,
     this.scope,
     this.scopeKey,
   });
@@ -200,6 +212,9 @@ class SeasonQuestionScreen extends StatefulWidget {
 
   /// `ai_qa_rule_recommendations` of the verified account.
   final bool allowAction;
+
+  /// Offer the FAOSTAT suggestion (build flag; the server decides the answer).
+  final bool referenceStatistics;
 
   /// Notifies on auth changes; [scopeKey] returns the current account id (or
   /// null when signed out). A different key closes the screen.
@@ -336,6 +351,7 @@ class _SeasonQuestionScreenState extends State<SeasonQuestionScreen> {
     final busy = _view is _Loading;
     final suggestions = [
       ...kSeasonQuestionSuggestions,
+      if (widget.referenceStatistics) kFaostatSuggestion,
       if (widget.allowAction) kSeasonActionSuggestion,
     ];
     return AppScaffold(

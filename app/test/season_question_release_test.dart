@@ -330,13 +330,25 @@ void main() {
       expect(find.textContaining('Gợi ý hành động'), findsNothing);
     });
 
+    testWidgets('FAOSTAT suggestion is hidden unless the build enables it',
+        (tester) async {
+      expect(kReferenceStatisticsBuildEnabled, isFalse);
+      await tester.pumpWidget(_host(SeasonQuestionScreen(
+          asker: _FakeAsker(), cropSeasonId: _season, seasonLabel: 'DX')));
+      expect(_chip(kFaostatSuggestion.$1), findsNothing);
+      expect(_chip(kSeasonQuestionSuggestions.first.$1), findsOneWidget);
+    });
+
     testWidgets('FAOSTAT answer shows the statistics source block',
         (tester) async {
       final asker = _FakeAsker();
       await tester.pumpWidget(_host(SeasonQuestionScreen(
-          asker: asker, cropSeasonId: _season, seasonLabel: 'DX')));
-      await tester.ensureVisible(_chip(kSeasonQuestionSuggestions.last.$1));
-      await tester.tap(_chip(kSeasonQuestionSuggestions.last.$1));
+          asker: asker,
+          cropSeasonId: _season,
+          seasonLabel: 'DX',
+          referenceStatistics: true)));
+      await tester.ensureVisible(_chip(kFaostatSuggestion.$1));
+      await tester.tap(_chip(kFaostatSuggestion.$1));
       await tester.pump();
       asker.pending.single.complete(
           SeasonQuestionAnswer.fromJson(_answerJson(facts: [_faoFact])));
