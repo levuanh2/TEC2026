@@ -159,7 +159,11 @@ class PreviewComponents extends StatelessWidget {
             title: 'Thành phần giao diện',
             subtitle: 'Bản xem thử · Không có dữ liệu thật'),
         body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const BrandFieldBanner(),
+          const MetricCard(
+              hero: true,
+              label: 'Khí thải trên mỗi kg lúa',
+              value: null,
+              missingLabel: 'Bản xem thử — chưa có số liệu'),
           const SizedBox(height: AppSpacing.lg),
           Text('Tài nguyên theo mùa vụ',
               style: Theme.of(context).textTheme.titleLarge),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/design.dart';
 import '../services/auth_actions.dart';
 import '../services/auth_errors.dart';
+import 'demo_accounts.dart';
 import 'forgot_password_screen.dart';
 import 'pricing_screen.dart';
 import 'service_plans.dart';
@@ -97,6 +98,14 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  Future<void> _pickDemoAccount() async {
+    final account = await showDemoAccountsSheet(context);
+    if (!mounted || account == null) return;
+    _emailController.text = account.email;
+    _passwordController.text = account.password;
+    await _submit();
   }
 
   Future<void> _openForgotPassword() async {
@@ -223,6 +232,18 @@ class _LoginScreenState extends State<LoginScreen> {
               onPressed: _submit,
             ),
             const SizedBox(height: AppSpacing.xs),
+            Align(
+              alignment: Alignment.center,
+              child: OutlinedButton.icon(
+                key: const ValueKey('demo-accounts-button'),
+                onPressed: _submitting ? null : _pickDemoAccount,
+                icon: const Icon(Icons.bolt_outlined, size: 18),
+                label: const Text('Tài khoản demo'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
             Align(
               alignment: Alignment.center,
               child: TextButton(

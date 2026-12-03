@@ -1,5 +1,17 @@
 # Herdr Multi-Agent Protocol — AgriCarbon/TEC2026
 
+## "Phù Sa" visual redesign (2026-12-02)
+
+User approved the "Phù Sa" design proposal (neutral paper, near-black ink, one
+dark forest focal panel per page, ripe-grain gold for "you are here / bottleneck",
+MRV 6-step pipeline, mono figures) and asked for it on Web (Management AND
+Farmer, since farmers also sign in on the web) and Flutter Android.
+Branch `ui/phu-sa-redesign-2026-12`. Herdr not installed on this machine.
+
+| Files | Owner | Task | Status |
+|---|---|---|---|
+| `web-dashboard/src/**` (presentation only: CSS, page/shell markup), `web-dashboard/index.html` (fonts), `web-dashboard/tests/e2e/{visual-refresh,round3-qa,round4-qa,round41-qa,sidebar-parity,farmer-web}.spec.ts`, `app/lib/design/**`, `app/lib/shell/**` and `app/lib/screens/**` (presentation only), `app/tool/ui_preview.dart`, `docs/UI_PHU_SA_2026_12.md` (new) | — (released) | Apply the approved design system. Preserve API/auth/business behaviour, visible copy asserted by tests, WCAG contrast. No backend, schema or deployment changes. | DONE, uncommitted. Web: tsc, vitest 834/834, build OK; Playwright mock suite 129/129. E2e gates that encoded the superseded 2026-11 palette (forest rail, no dark panel, no quick grid on farmer home, gold focus ring) were updated to the approved Phù Sa rules. Flutter: analyze clean, test 493/493. Details in `docs/UI_PHU_SA_2026_12.md`. |
+
 ## Logo PR #76 CI follow-up (2026-11-13)
 
 | Files | Owner | Task | Status |
@@ -72,7 +84,7 @@ Preserve existing branch history; no force-push, backend edits or deployment.
 
 | Files | Owner | Task | Status |
 |---|---|---|---|
-| `web-dashboard/src/**` (presentation only), `web-dashboard/index.html`, `web-dashboard/public/visuals/**`, `web-dashboard/tests/e2e/visual-refresh.spec.ts`, `docs/UI_REFRESH_2026_11.md` | — (released) | User-authorized coordinated Farmer/Management visual refresh, login artwork, slogan, responsive styling and motion. Preserve API/auth/business behavior. Herdr executable unavailable in this session. | DONE: Vitest 768/768; build PASS; mock Playwright 19/19 including 13 routes × 5 widths, login a11y/keyboard, reduced motion and overlay positioning. Local preview opened; no hosted writes, commit, push or deploy. |
+| `web-dashboard/src/**` (presentation only), `web-dashboard/index.html`, `web-dashboard/public/visuals/**`, `web-dashboard/tests/e2e/{visual-refresh,round3-qa,round4-qa,round41-qa,sidebar-parity,farmer-web}.spec.ts`, `docs/UI_REFRESH_2026_11.md` | — (released) | User-authorized coordinated Farmer/Management visual refresh, login artwork, slogan, responsive styling and motion. Preserve API/auth/business behavior. Herdr executable unavailable in this session. | DONE: Vitest 768/768; build PASS; mock Playwright 19/19 including 13 routes × 5 widths, login a11y/keyboard, reduced motion and overlay positioning. Local preview opened; no hosted writes, commit, push or deploy. |
 
 Claude và Codex cùng chạy trong cùng workspace Herdr, cùng làm repo này. Không
 có kênh tự động khác — mọi phối hợp qua Herdr pane messaging + file này.

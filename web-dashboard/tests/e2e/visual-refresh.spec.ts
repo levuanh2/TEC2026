@@ -18,8 +18,18 @@ for (const width of [1440, 1024, 768, 390, 360]) {
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), { message: `${route} overflows at ${width}px` }).toBe(true)
       await expect(page.locator('main#main')).toBeVisible()
       if (route === '/dashboard' || route === '/farmer') {
-        await expect(page.locator('.field-banner')).toBeVisible()
-        await expect.poll(() => page.locator('.field-banner img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+        // Phù Sa: at most one dark focal panel per page, textured with the
+        // decorative paddy SVG. The farmer home always has its season panel;
+        // the mock Management viewer has no cooperative, so the overview has
+        // no figure to put on one and must not draw an empty dark block.
+        const focal = page.locator('.ph-focal')
+        if (route === '/farmer') {
+          await expect(focal).toHaveCount(1)
+          await expect(focal).toBeVisible()
+          await expect(focal.locator('.ph-focal__paddy')).toHaveAttribute('aria-hidden', 'true')
+        } else {
+          await expect(focal).toHaveCount(0)
+        }
         await page.screenshot({ path: `test-results/refresh-${route === '/farmer' ? 'farmer' : 'management'}-${width}.png`, fullPage: true })
       }
     }
@@ -37,7 +47,8 @@ test('visual refresh: home accessibility and reduced motion', async ({ page }) =
       return result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) }))
     })
     expect(violations).toEqual([])
-    expect(await page.locator('.field-banner').evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
+    const animated = route === '/farmer' ? page.locator('.ph-focal') : page.locator('.ops')
+    expect(await animated.evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
   }
 })
 

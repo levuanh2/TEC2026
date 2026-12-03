@@ -54,9 +54,10 @@ test('home: one context bar, grouped navigation, one next action (mock data)', a
   await expect(nav.locator('svg')).toHaveCount(6)
   await expect(page.getByRole('navigation', { name: 'Điều hướng nông hộ trên điện thoại' })).toBeHidden()
 
-  // Round 4: Home has one next action; the six activity types live in the
-  // picker that action opens, not as a second grid of buttons on the page.
-  await expect(page.locator('main .fw-quick')).toHaveCount(0)
+  // Phù Sa 2026-12 (user-approved): the farmer home carries ONE large grid of
+  // quick-log tiles so a farmer can log the day's work in one tap. The tiles
+  // are not filled buttons, so the page still has a single primary action.
+  await expect(page.locator('main .fw-quick')).toHaveCount(1)
   await page.screenshot({ path: 'test-results/farmer-v2-home-1440.png', fullPage: true })
   await page.getByRole('button', { name: /Ghi hoạt động/ }).first().click()
   const homePicker = page.getByRole('dialog', { name: 'Ghi hoạt động' })
