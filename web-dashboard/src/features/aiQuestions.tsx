@@ -28,6 +28,13 @@ export function aiRuleRecommendationsBuildEnabled(): boolean {
   return import.meta.env.VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED === 'true'
 }
 
+/** Round 19: FAOSTAT national statistics are a local-demo feature until their publication rights
+ *  are verified (the API loads them only from RAG_QA_REFERENCE_STATISTICS_FILE). The suggested
+ *  FAOSTAT question and its wording appear only in a build with this flag. Default OFF. */
+export function aiReferenceStatisticsBuildEnabled(): boolean {
+  return import.meta.env.VITE_AI_QA_REFERENCE_STATISTICS_ENABLED === 'true'
+}
+
 /** Client-side bound on one question; the server has its own provider timeout. */
 export const QUESTION_TIMEOUT_MS = 45_000
 
@@ -46,6 +53,8 @@ const INTENT_LABEL: Record<string, string> = Object.fromEntries(
   [...READ_INTENTS, FARMER_ACTION].map((o) => [o.intent, o.label]).concat([['what_if', 'Mô phỏng']]),
 )
 
+export const FAOSTAT_SUGGESTION = 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?'
+
 const SUGGESTIONS: Record<QuestionAudience, { text: string; intent: QuestionIntent }[]> = {
   farmer: [
     { text: 'Vụ này đang thế nào?', intent: 'explain' },
@@ -53,7 +62,7 @@ const SUGGESTIONS: Record<QuestionAudience, { text: string; intent: QuestionInte
     { text: 'Tài liệu nào nói về tưới ngập khô xen kẽ?', intent: 'evidence' },
     { text: 'So với vụ trước của ruộng này thì sao?', intent: 'compare' },
     { text: 'Giải thích kết quả phát thải CO2e của vụ này', intent: 'explain' },
-    { text: 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?', intent: 'explain' },
+    { text: FAOSTAT_SUGGESTION, intent: 'explain' },
   ],
   manager: [
     { text: 'Tóm tắt số liệu của vụ này', intent: 'explain' },
@@ -61,7 +70,7 @@ const SUGGESTIONS: Record<QuestionAudience, { text: string; intent: QuestionInte
     { text: 'Có tài liệu đã duyệt nào về giảm phát thải mê-tan?', intent: 'evidence' },
     { text: 'So sánh với các vụ khác của cùng thửa', intent: 'compare' },
     { text: 'Giải thích kết quả phát thải CO2e của vụ này', intent: 'explain' },
-    { text: 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?', intent: 'explain' },
+    { text: FAOSTAT_SUGGESTION, intent: 'explain' },
   ],
 }
 
@@ -130,7 +139,8 @@ export const QA_PRIVACY_NOTICE =
 
 /** Round 18 variant of the A11 notice for an account with stored rule recommendations on (the
  *  approved text says "chưa cung cấp khuyến nghị canh tác tự động", no longer true for it).
- *  PROPOSED wording: owner approval pending; every other account keeps QA_PRIVACY_NOTICE. */
+ *  Direction accepted by the owner in Round 19 (notice per account capability); the data-protection
+ *  clauses are unchanged and every other account keeps QA_PRIVACY_NOTICE. */
 export const QA_PRIVACY_NOTICE_RULES = QA_PRIVACY_NOTICE.replace(
   'Hệ thống không gửi nội dung câu hỏi đến mô hình AI bên ngoài trong chế độ hiện tại và chưa cung cấp khuyến nghị canh tác tự động. ',
   'Hệ thống không gửi nội dung câu hỏi đến mô hình AI bên ngoài trong chế độ hiện tại. ' +
@@ -141,6 +151,7 @@ export function SeasonQuestionPanel({ seasonId, audience, actionTier: actionTier
   seasonId: string; audience: QuestionAudience; actionTier?: boolean
 }) {
   const ruleCapability = useContext(AiRuleRecommendationsCapability)
+  const referenceStats = aiReferenceStatisticsBuildEnabled()
   const rulesForThisAccount = aiRuleRecommendationsBuildEnabled() && ruleCapability
   const actionTier = actionTierProp ?? (aiActionTierEnabled || rulesForThisAccount)
   const canAct = audience === 'farmer' && actionTier
@@ -212,13 +223,14 @@ export function SeasonQuestionPanel({ seasonId, audience, actionTier: actionTier
       <div className="aiq__head">
         <h2 id={`${ids}-title`} className="aiq__title">Hỏi đáp về vụ này</h2>
         <p className="aiq__lead">
-          Câu trả lời chỉ dùng số liệu đã ghi nhận của vụ, số liệu thống kê FAOSTAT và tài liệu đã được duyệt. Hệ thống không lưu câu hỏi.
+          Câu trả lời chỉ dùng số liệu đã ghi nhận của vụ{referenceStats ? ', số liệu thống kê FAOSTAT' : ''} và tài liệu đã được duyệt. Hệ thống không lưu câu hỏi.
         </p>
         <p className="aiq__notice" role="note" aria-label="Thông báo quyền riêng tư">{canAct && !aiActionTierEnabled ? QA_PRIVACY_NOTICE_RULES : QA_PRIVACY_NOTICE}</p>
       </div>
 
       <div className="aiq__suggest" role="group" aria-label="Câu hỏi gợi ý">
-        {[...SUGGESTIONS[audience], ...(canAct ? [ACTION_SUGGESTION] : [])].map((s) => (
+        {[...SUGGESTIONS[audience].filter((s) => referenceStats || s.text !== FAOSTAT_SUGGESTION),
+          ...(canAct ? [ACTION_SUGGESTION] : [])].map((s) => (
           <button key={s.text} type="button" className="aiq__chip" disabled={busy}
                   onClick={() => { setQuestion(s.text); setIntent(s.intent); setAutoPicked(null); void ask(s.text, s.intent) }}>
             {s.text}

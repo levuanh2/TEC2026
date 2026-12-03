@@ -160,10 +160,14 @@ def check(*, expected_ids: frozenset[str] | None = None, expected_rule_ids: froz
             if expected_rule_ids is not None and listed != expected_rule_ids:
                 failures.append(f"rule recommendation accounts differ from the approved set: "
                                 f"{len(expected_rule_ids - listed)} missing, {len(listed - expected_rule_ids)} extra")
-            if getattr(service, "_reference", None) is None:
-                failures.append("the bundled FAOSTAT reference file does not load (reference_data_unavailable)")
-            else:
-                facts["reference_years"] = f"{service._reference.first_year}-{service._reference.last_year}"
+            from reference_data.faostat_vn_rice import data_file
+            reference = getattr(service, "_reference", None)
+            facts["reference_statistics"] = "on" if reference is not None else "off"
+            if reference is not None:
+                facts["reference_years"] = f"{reference.first_year}-{reference.last_year}"
+            elif data_file() is not None:
+                failures.append("RAG_QA_REFERENCE_STATISTICS_FILE is set but the FAOSTAT file does not load "
+                                "(reference_data_unavailable)")
     return failures, facts
 
 

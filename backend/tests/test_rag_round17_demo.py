@@ -2,6 +2,10 @@
 
 * The FAOSTAT file is served as supplied: pinned bytes, Viet Nam rice only, no year after 2021,
   and the two years without a harvested area stay without one (never filled in).
+* Round 19: no FAOSTAT file ships in the repository or the image (publication rights not verified).
+  The statistics load only from RAG_QA_REFERENCE_STATISTICS_FILE; unset = off, not an alert. These
+  tests use a 4-row TEST FIXTURE written to a temp dir (values of the owner's extract for those
+  years), with the sha pin monkeypatched to the fixture's own hash.
 * A national question is answered from reference facts through the REAL orchestrator gates
   (schema, fact references, prose with no raw number, trusted rendering), labelled as national
   statistics, never with the caller's season numbers; a year outside the data is refused.
@@ -11,6 +15,9 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+import hashlib
 import logging
 
 import pytest
@@ -25,7 +32,8 @@ from recommendation.rag.models import FactKind
 from recommendation.rag.reference import (FIRST_YEAR_ID, LAST_YEAR_ID, NationalReferenceStatistics,
                                           NationalRiceStatistic, asked_years, year_fact_id)
 from reference_data import faostat_vn_rice
-from reference_data.faostat_vn_rice import ReferenceDataError, load_faostat_vn_rice, parse_rows
+from reference_data.faostat_vn_rice import (ReferenceDataError, ReferenceDataNotConfigured, load_faostat_vn_rice,
+                                           parse_rows)
 from tests.fixtures.rag_fakes import (SEASON_ID, FakeCarbonCalculator, FakeFactsSource, FakeGenerator, FakeRetriever,
                                       FakeScopeResolver, public_chunk)
 from tests.test_rag_qa import ACTOR, Carbon, Llm, Reader, gate
@@ -44,30 +52,61 @@ def _row(year="2019", ch4="1315.193", area="7451544.0", area_m49="704", area_nam
             "national_annual,demo_reference_only\n")
 
 
-# -- the bundled file ------------------------------------------------------------------------
+# -- the configured file (TEST FIXTURE) ----------------------------------------------------------
 
-def test_bundled_file_is_the_supplied_extract_unchanged():
+FIXTURE = ("\ufeff" + HEADER + _row(year="1961", ch4="837.3132", area="4744000.0") + _row()
+           + _row(year="2020", ch4="1274.7498", area="") + _row(year="2021", ch4="1274.2898", area="")).encode()
+
+
+@pytest.fixture(autouse=True)
+def reference_file(monkeypatch, tmp_path):
+    path = tmp_path / "AgriCarbon_Vietnam_Rice_Demo.csv"
+    path.write_bytes(FIXTURE)
+    monkeypatch.setenv(faostat_vn_rice.FILE_ENV, str(path))
+    monkeypatch.setattr(faostat_vn_rice, "DATA_SHA256", hashlib.sha256(FIXTURE).hexdigest())
+    load_faostat_vn_rice.cache_clear()
+    yield path
+    load_faostat_vn_rice.cache_clear()
+
+
+def test_configured_file_is_served_unchanged():
     rows = load_faostat_vn_rice()
-    assert [r.year for r in rows] == list(range(1961, 2022))
+    assert [r.year for r in rows] == [1961, 2019, 2020, 2021]
     by_year = {r.year: r for r in rows}
     assert by_year[2019].ch4_kt == 1315.193 and by_year[2019].harvested_area_ha == 7451544.0
     assert by_year[1961].ch4_kt == 837.3132 and by_year[1961].source == "FAO TIER 1"
-    # the source extract has no harvested area for these two years: still none, never filled in
+    # no harvested area in the source for these two years: still none, never filled in
     assert by_year[2020].harvested_area_ha is None and by_year[2021].harvested_area_ha is None
-    assert by_year[2021].ch4_kt == 1274.2898
     assert all(r.emission_flag == "Estimated value" for r in rows)
 
 
-def test_a_changed_file_is_refused(monkeypatch, tmp_path):
-    changed = tmp_path / "faostat_vn_rice_ch4.csv"
-    changed.write_bytes(faostat_vn_rice.DATA_FILE.read_bytes().replace(b"1315.193", b"1315.194"))
-    monkeypatch.setattr(faostat_vn_rice, "DATA_FILE", changed)
+def test_a_changed_file_is_refused(reference_file):
+    reference_file.write_bytes(FIXTURE.replace(b"1315.193", b"1315.194"))
     load_faostat_vn_rice.cache_clear()
-    try:
-        with pytest.raises(ReferenceDataError, match="sha256"):
-            load_faostat_vn_rice()
-    finally:
-        load_faostat_vn_rice.cache_clear()
+    with pytest.raises(ReferenceDataError, match="sha256"):
+        load_faostat_vn_rice()
+
+
+def test_no_file_ships_in_the_repository():
+    assert not list((Path(faostat_vn_rice.__file__).parent).glob("*.csv"))
+
+
+def test_unset_means_off_without_an_alert(monkeypatch, caplog):
+    monkeypatch.delenv(faostat_vn_rice.FILE_ENV)
+    load_faostat_vn_rice.cache_clear()
+    with pytest.raises(ReferenceDataNotConfigured):
+        load_faostat_vn_rice()
+    with caplog.at_level(logging.INFO):
+        assert load_reference_statistics() is None
+    assert "rag_alert" not in caplog.text
+
+
+def test_configured_but_missing_file_is_an_alert(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv(faostat_vn_rice.FILE_ENV, str(tmp_path / "absent.csv"))
+    load_faostat_vn_rice.cache_clear()
+    with caplog.at_level(logging.ERROR):
+        assert load_reference_statistics() is None
+    assert "rag_alert reference_data_unavailable" in caplog.text
 
 
 @pytest.mark.parametrize("bad, message", [

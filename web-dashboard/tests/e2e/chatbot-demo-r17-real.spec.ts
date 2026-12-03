@@ -1,11 +1,13 @@
 import { expect, test, type Page, type Response } from '@playwright/test'
 
 // Round 17 chatbot demo against a REAL backend + REAL local Supabase seeded by
-// scripts/demo/seed_chatbot_demo.py: real sign-in, JWT scope, RLS, Carbon Engine results, stored
+// the demo farm data seed (separate PR since Round 19): real sign-in, JWT scope, RLS, Carbon Engine results, stored
 // M05 recommendations, FAOSTAT reference facts. Backend: RAG_QA_ENABLED=true, no provider, action
 // tier OFF, RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true with RAG_QA_RULE_RECOMMENDATIONS_USER_IDS = the demo
 // FARMER only (Round 18: the manager is in the cohort but not in that list); web: VITE_AI_QA_ENABLED=true,
-// VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED=true. LOCAL isolated stack only, never production.
+// VITE_AI_QA_RULE_RECOMMENDATIONS_ENABLED=true, VITE_AI_QA_REFERENCE_STATISTICS_ENABLED=true and the API with
+// RAG_QA_REFERENCE_STATISTICS_FILE = the owner's local FAOSTAT extract (Round 19: not shipped). LOCAL isolated stack
+// only, never production.
 const farmer = { email: process.env.DEMO_E2E_FARMER_EMAIL, password: process.env.DEMO_E2E_FARMER_PASSWORD }
 const manager = { email: process.env.DEMO_E2E_MANAGER_EMAIL, password: process.env.DEMO_E2E_MANAGER_PASSWORD }
 const season = process.env.DEMO_E2E_SEASON          // the demo farmer's DEMO-DX-2018 (continuous flooding)

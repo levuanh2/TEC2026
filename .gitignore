@@ -59,3 +59,6 @@ TEC2026*.docx.md
 
 # Local, private working files (review notes, evidence logs). Never committed.
 /.tmp/
+
+# Round 19: FAOSTAT extract stays local (publication rights not verified); see backend/reference_data/faostat_vn_rice.py
+backend/reference_data/*.csv

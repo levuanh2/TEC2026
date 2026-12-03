@@ -35,7 +35,7 @@ PILOT_ENV = {
     "SUPABASE_SERVICE_ROLE_KEY": SECRET_KEY,
     "SUPABASE_DB_URL": SECRET_DB_URL,
 }
-CLEARED = ("AGRICARBON_EF_CONFIG", "RAG_QA_ACTION_TIER_ENABLED", "RAG_LLM_PROVIDER", "RAG_LLM_API_KEY", "GEMINI_API_KEY",
+CLEARED = ("RAG_QA_REFERENCE_STATISTICS_FILE", "AGRICARBON_EF_CONFIG", "RAG_QA_ACTION_TIER_ENABLED", "RAG_LLM_PROVIDER", "RAG_LLM_API_KEY", "GEMINI_API_KEY",
            "DEEPSEEK_API_KEY", "RAG_RETRIEVAL_MIN_FUSED_SCORE", "RAG_QA_RULE_RECOMMENDATIONS_ENABLED",
            "RAG_QA_RULE_RECOMMENDATIONS_USER_IDS")
 
@@ -214,3 +214,15 @@ def test_rule_accounts_must_equal_the_approved_set(pilot_env, tmp_path):
     empty.write_text("", encoding="utf-8")
     code, text = run(tmp_path, "--expect-rule-user-ids-file", str(empty))
     assert code == 1 and "2 extra" in text
+
+
+def test_reference_statistics_off_by_default_is_not_a_failure(pilot_env, tmp_path):
+    """Round 19: no FAOSTAT file ships in the image; unset = off and the check passes."""
+    code, text = run(tmp_path)
+    assert code == 0 and "reference_statistics=off" in text and "reference_years" not in text, text
+
+
+def test_reference_statistics_configured_but_unloadable_fails(pilot_env, tmp_path):
+    pilot_env.setenv("RAG_QA_REFERENCE_STATISTICS_FILE", str(tmp_path / "absent.csv"))
+    code, text = run(tmp_path)
+    assert code == 1 and "RAG_QA_REFERENCE_STATISTICS_FILE is set but the FAOSTAT file does not load" in text, text

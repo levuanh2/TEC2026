@@ -20,7 +20,7 @@ const ask = {
   reset() { fake.calls.length = 0; fake.queue.length = 0; fake.impl = async () => { throw new Error('unset') } },
 }
 
-import { QA_PRIVACY_NOTICE, QA_PRIVACY_NOTICE_RULES, QUESTION_TIMEOUT_MS, SeasonQuestionPanel } from './aiQuestions'
+import { FAOSTAT_SUGGESTION, QA_PRIVACY_NOTICE, QA_PRIVACY_NOTICE_RULES, QUESTION_TIMEOUT_MS, SeasonQuestionPanel } from './aiQuestions'
 import { AiRuleRecommendationsCapability } from './aiQuestionsVisibility'
 
 const answer = (over: Partial<QuestionAnswer> = {}): QuestionAnswer => ({
@@ -42,7 +42,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => ask.reset())
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs() })
 
 describe('SeasonQuestionPanel', () => {
   it('sends only the question and intent, then shows answer, provenance, citations and facts', async () => {
@@ -299,7 +299,17 @@ describe('SeasonQuestionPanel', () => {
     expect(screen.queryByRole('button', { name: /Tôi nên làm gì/ })).toBeNull()
   })
 
+  it('Round 19: the FAOSTAT suggestion is hidden unless the build enables reference statistics', () => {
+    vi.stubEnv('VITE_AI_QA_REFERENCE_STATISTICS_ENABLED', '')
+    try {
+      render(<SeasonQuestionPanel seasonId="s1" audience="farmer" actionTier={false} />)
+      expect(screen.queryByRole('button', { name: FAOSTAT_SUGGESTION })).toBeNull()
+      expect(screen.queryByText(/số liệu thống kê FAOSTAT/)).toBeNull()
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('Round 17: a FAOSTAT answer names its statistical source, apart from documents', async () => {
+    vi.stubEnv('VITE_AI_QA_REFERENCE_STATISTICS_ENABLED', 'true')
     ask.resolve(answer({ citations: [],
       answer: 'Theo FAOSTAT, phát thải khí mê-tan từ canh tác lúa của Việt Nam năm 2019 là 1.315,193 kt CH4.',
       facts: [{ factId: 'reference.faostat_vn_rice.2019.ch4_kt', kind: 'reference_statistic', value: 1315.193,

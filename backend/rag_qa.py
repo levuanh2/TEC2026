@@ -20,7 +20,8 @@ docs/rag/RAG_V1_ARCHITECTURE.md §11):
   the answer lists only the Carbon Engine's stored deterministic recommendations (M05 signals).
   WHAT_IF and every non-ASK mode stay locked.
 * Round 17: READ answers may state FAOSTAT national rice statistics (`reference_data/`), as
-  public reference facts, never as the caller's season data.
+  public reference facts, never as the caller's season data. Round 19: only when
+  RAG_QA_REFERENCE_STATISTICS_FILE names the owner's local file (off in the image by default).
 * Per-user rate limit (`infrastructure/question_rate_limit.py`): right after the lock, the
   caller's JWT is verified by Supabase Auth and one question is counted against the verified
   user id; over the limit -> 429 `question_rate_limited` before any season, Carbon or
@@ -470,11 +471,15 @@ class RuleSignalsOnlyGenerator:
 
 
 def load_reference_statistics() -> NationalReferenceStatistics | None:
-    """FAOSTAT national rice statistics, or None (logged) when the bundled file is missing or not
-    the pinned file: Q&A keeps working and says the statistics are not loaded."""
+    """FAOSTAT national rice statistics, or None. Round 19: off unless
+    `RAG_QA_REFERENCE_STATISTICS_FILE` names the owner's local file (publication rights not
+    verified, so no file ships in the image); a configured file that is missing or not the pinned
+    file is logged as an alert. Q&A keeps working either way and says the statistics are not loaded."""
+    from reference_data.faostat_vn_rice import ReferenceDataNotConfigured, load_faostat_vn_rice
     try:
-        from reference_data.faostat_vn_rice import load_faostat_vn_rice
         rows = load_faostat_vn_rice()
+    except ReferenceDataNotConfigured:
+        return None
     except Exception as exc:  # noqa: BLE001 - degrade the feature, never the API
         logger.error("rag_alert reference_data_unavailable error=%s", type(exc).__name__)
         return None
