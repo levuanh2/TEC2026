@@ -13,10 +13,12 @@ import '../screens/help_screen.dart';
 import '../screens/personal_info_screen.dart';
 import '../screens/reset_password_screen.dart';
 import '../screens/resource_dashboard_screen.dart';
+import '../screens/season_question_screen.dart';
 import '../screens/sync_settings_screen.dart';
 import '../services/carbon_cache.dart';
 import '../services/cv_feedback_store.dart';
 import '../services/metrics_cache.dart';
+import '../services/season_question_api.dart';
 
 /// Điều hướng tới các màn "route phụ" — không nằm trong 4 tab của shell, được
 /// push chồng lên bằng [Navigator]. Gom về một chỗ để screen không import chéo
@@ -27,6 +29,33 @@ import '../services/metrics_cache.dart';
 /// điểm vào.
 class AppRoutes {
   const AppRoutes._();
+
+  /// Season Q&A (release path, see [kSeasonQuestionsBuildEnabled]). Only for a
+  /// SYNCED season: the API takes the server `crop_seasons.id`. The screen
+  /// closes itself when the signed-in account changes.
+  static Future<void> openSeasonQuestions(
+    BuildContext context,
+    AppServices services, {
+    required CropSeason season,
+    required bool allowAction,
+  }) {
+    final serverId = season.serverId;
+    if (serverId == null) return Future.value();
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SeasonQuestionScreen(
+          asker: SeasonQuestionApi(() => services.auth.accessToken),
+          cropSeasonId: serverId,
+          seasonLabel: season.seasonCode,
+          allowAction: allowAction,
+          scope: services.authController,
+          scopeKey: () => services.authController.isAuthenticated
+              ? services.auth.currentUserId
+              : null,
+        ),
+      ),
+    );
+  }
 
   static Future<void> openFarms(BuildContext context, AppServices services) {
     return Navigator.of(context).push(
@@ -56,7 +85,8 @@ class AppRoutes {
           syncNow: () async {
             await services.syncCoordinator.runSync(manual: true);
           },
-          loadWritableFarmIds: () async => (await services.me.fetch()).writableFarmIds,
+          loadWritableFarmIds: () async =>
+              (await services.me.fetch()).writableFarmIds,
           editActivity: (activity) => Navigator.of(routeContext).push<bool>(
             MaterialPageRoute(
               builder: (_) => ActivityFormScreen(
