@@ -77,7 +77,7 @@ class SyncTab extends StatelessWidget {
                 IconButton(
                   onPressed: onOpenSettings,
                   icon: const Icon(Icons.settings_outlined,
-                      color: AppColors.onHeaderPrimary),
+                      color: AppColors.textPrimary),
                   tooltip: 'Cài đặt gửi dữ liệu',
                 ),
             ],

@@ -1,4 +1,4 @@
-// Shared AgriCarbon palette, aligned with the web visual refresh (2026-11).
+// Shared AgriCarbon palette — "Phù Sa", aligned with the web dashboard (2026-12).
 //
 // Quy tắc: KHÔNG viết mã màu / khoảng cách / bo góc trực tiếp trong screen —
 // mọi giá trị hình thức phải đi qua đây hoặc qua ThemeData ở `theme.dart`.
@@ -21,63 +21,70 @@ const double kMinTouchTarget = 48;
 class AppColors {
   const AppColors._();
 
-  /// Nền chính của mọi màn hình.
-  static const background = Color(0xFFF7FAF8);
+  // "Phù Sa" (2026-12) — cùng bảng màu với web dashboard: giấy trung tính,
+  // mực gần đen, MỘT khối rừng tối cho con số quan trọng, xanh lá cho hành
+  // động chính, vàng lúa chín cho "bạn đang ở đây / việc cần làm".
 
-  /// Header tối (thanh trên cùng) + nền các khối nhấn mạnh tối.
-  static const headerDark = Color(0xFF164E3D);
-  static const headerDeep = Color(0xFF103B30);
+  /// Nền chính của mọi màn hình (giấy trung tính).
+  static const background = Color(0xFFF3F4F0);
 
-  /// Chữ chính trên nền sáng.
-  static const textPrimary = Color(0xFF183E32);
+  /// Khối rừng tối — panel tiêu điểm, snackbar, thẻ nổi bật.
+  static const headerDark = Color(0xFF0F3D2E);
+  static const headerDeep = Color(0xFF0B2E22);
+  static const forest = headerDark;
+
+  /// Chữ chính trên nền sáng (mực).
+  static const textPrimary = Color(0xFF101915);
 
   /// Chữ phụ / mô tả trên nền sáng.
-  static const textSecondary = Color(0xFF586D62);
+  static const textSecondary = Color(0xFF5B6861);
 
-  /// Màu thương hiệu — nút chính, icon nhấn, trạng thái tốt.
-  static const primary = Color(0xFF23664F);
+  /// Hành động chính — nút, link, trạng thái tốt.
+  static const primary = Color(0xFF157347);
 
-  /// Nền xanh nhạt cho card thông tin / pill trạng thái tốt.
-  static const primarySurface = Color(0xFFE0F2EC);
+  /// Nền xanh nhạt cho trạng thái tốt.
+  static const primarySurface = Color(0xFFE5F1E8);
 
-  /// Viền các ô nhập, card nền trắng.
-  static const border = Color(0xFFD9E5DE);
-  static const controlLine = Color(0xFF82958A);
+  /// Viền card, đường kẻ; viền ô nhập đậm hơn để đủ tương phản.
+  static const border = Color(0xFFE3E6E0);
+  static const controlLine = Color(0xFF7F8A83);
 
-  // Decorative/domain colour is kept separate from warning and error states.
-  static const leafSurface = Color(0xFFEAF3DB);
-  static const waterSurface = Color(0xFFE4F2F9);
-  static const grainSurface = Color(0xFFFFF3D8);
-  static const earthSurface = Color(0xFFF5ECE1);
-  static const infoSurface = Color(0xFFEDF0FA);
-  static const leafInk = Color(0xFF40623A);
-  static const waterInk = Color(0xFF2D5A6C);
-  static const grainInk = Color(0xFF735B30);
-  static const earthInk = Color(0xFF715238);
-  static const brandGold = Color(0xFFE7CD82);
-  static const shadow = Color(0x0D1A452F);
+  // Màu theo loại công việc — tách riêng khỏi cảnh báo / lỗi.
+  static const leafSurface = Color(0xFFE5F1E8);
+  static const waterSurface = Color(0xFFE6F0FB);
+  static const grainSurface = Color(0xFFFBF0D6);
+  static const earthSurface = Color(0xFFF3ECE3);
+  static const infoSurface = Color(0xFFECEFFA);
+  static const leafInk = Color(0xFF145C3D);
+  static const waterInk = Color(0xFF1D4F96);
+  static const grainInk = Color(0xFF7A4F00);
+  static const earthInk = Color(0xFF6B4A2E);
+
+  /// Vàng lúa chín — "bạn đang ở đây", nút trên khối rừng, điểm nghẽn.
+  static const brandGold = Color(0xFFE0A21B);
+  static const grain = brandGold;
+  static const shadow = Color(0x0A101915);
 
   /// Bề mặt trắng (card, ô nhập).
   static const surface = Color(0xFFFFFFFF);
 
   /// Cảnh báo / "cần kiểm tra" — nền + chữ (đi theo cặp).
-  static const warningSurface = Color(0xFFFFF4DF);
-  static const warningText = Color(0xFF80511B);
+  static const warningSurface = Color(0xFFFFF2D6);
+  static const warningText = Color(0xFF6E4300);
 
-  /// Lỗi thật (mất phiên, không có quyền, 500...). SVG không định nghĩa riêng —
-  /// dùng đỏ Material chuẩn, tách hẳn khỏi "cảnh báo" màu hổ phách ở trên.
-  static const error = Color(0xFFB3261E);
-  static const errorSurface = Color(0xFFFCECEA);
+  /// Lỗi thật (mất phiên, không có quyền, 500...) — tách khỏi cảnh báo.
+  static const error = Color(0xFFB42318);
+  static const errorSurface = Color(0xFFFDECEA);
 
-  /// Chữ phụ trên nền header tối (tiêu đề phụ, dòng mô tả).
+  /// Chữ trên khối rừng tối.
   static const onHeaderPrimary = Color(0xFFFFFFFF);
-  static const onHeaderSecondary = Color(0xFFD5E5DF);
+  static const onHeaderSecondary = Color(0xFFBFD3C8);
 
-  /// Chấm trạng thái mạng nhỏ ở góc header.
-  static const onHeaderDot = Color(0xFFB8D2C7);
+  /// Chấm trạng thái mạng ở header (header sáng): có mạng = xanh lá.
+  static const onHeaderDot = primary;
 
   /// Rãnh nền của thanh tỷ lệ / progress khi chưa lấp đầy.
-  static const track = Color(0xFFE9EEEB);
+  static const track = Color(0xFFE6EAE3);
 }
 
 class AppBrand {
@@ -90,12 +97,13 @@ class AppBrand {
 
 class AppGradients {
   const AppGradients._();
+
+  /// Nền làm việc phẳng (giữ dạng gradient để không đổi API của component).
   static const workspace = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFFF2F7E9), AppColors.background, Color(0xFFE8F3F7)],
-    stops: [0, .55, 1],
+    colors: [AppColors.background, AppColors.background],
   );
+
+  /// Khối rừng tối — rất nhẹ, gần như phẳng.
   static const header = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,

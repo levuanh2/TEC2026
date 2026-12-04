@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CarbonSeasonStatus } from '../api/carbon'
 import { testQueryClient, withQuery } from '../test/withQuery'
@@ -20,6 +20,9 @@ vi.mock('../api/mrv', () => ({ getOrganizationMrvBatches: () => mrvAnswer() }))
 vi.mock('../api/farms', () => ({ listFarms: () => farmsAnswer(), getOrganizationPlotsSeasons: () => listingAnswer() }))
 
 const { OperationsOverview } = await import('./operations')
+
+const unknownTiles = () => within(document.querySelector('.ops-sum') as HTMLElement).getAllByLabelText('Chưa có số liệu')
+const unknownFocal = () => within(document.querySelector('.ph-focal') as HTMLElement).getAllByLabelText('Chưa có số liệu')
 
 const farms = () => Promise.resolve([{ id: 'farm-1', code: 'F1', name: 'Nông hộ 1', plotCount: 1 }])
 const listing = (): Promise<Listing> => Promise.resolve(new Map([['farm-1', {
@@ -60,8 +63,10 @@ describe('Dashboard queue: incomplete data is never "nothing to do"', () => {
     expect(box.textContent).toContain('danh sách vụ')
     expect(screen.queryByText(EMPTY)).toBeNull()
     expect(screen.getByTestId('ops-seasons-error').textContent).toContain('Máy chủ không phản hồi.')
-    // Counts are over seasons: none is known, so every tile is "—", never 0.
-    expect(screen.getAllByLabelText('Chưa có số liệu')).toHaveLength(5)
+    // Counts are over seasons: none is known, so every tile is "—", never 0 —
+    // and so is every figure of the focal panel (Phù Sa, 2026-12).
+    expect(unknownTiles()).toHaveLength(5)
+    expect(unknownFocal()).toHaveLength(4)
     expect(screen.queryByTestId('ops-scope')).toBeNull()
     listingAnswer = listing
     fireEvent.click(box.querySelector('button')!)
@@ -112,7 +117,8 @@ describe('Dashboard queue: incomplete data is never "nothing to do"', () => {
     farmsAnswer = fail('x'); listingAnswer = fail('x'); statusAnswer = fail('x'); mrvAnswer = fail('x')
     render(withQuery(<OperationsOverview organizationId="org-1" />))
     expect(await screen.findByTestId('ops-queue-incomplete')).toBeTruthy()
-    expect(screen.getAllByLabelText('Chưa có số liệu')).toHaveLength(5)
+    expect(unknownTiles()).toHaveLength(5)
+    expect(unknownFocal()).toHaveLength(4)
     expect(screen.queryByText(EMPTY)).toBeNull()
   })
 

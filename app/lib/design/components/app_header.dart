@@ -4,8 +4,9 @@ import '../theme.dart';
 import '../tokens.dart';
 import 'brand_surfaces.dart';
 
-/// Thanh header tối theo SVG: nền [AppColors.headerDark], tiêu đề trắng + dòng
-/// mô tả xanh nhạt, chấm trạng thái mạng ở góc phải (tùy chọn).
+/// Thanh header sáng "Phù Sa": nền trắng, kẻ mảnh dưới, tiêu đề mực + dòng mô
+/// tả xám, chấm trạng thái mạng ở góc phải (tùy chọn). Màu tối chỉ dành cho
+/// MỘT khối tiêu điểm trong nội dung ([FocalPanel]), không dành cho khung.
 ///
 /// KHÔNG phải `AppBar` — SVG vẽ header như một khối nội dung phẳng, cao ~86 ở
 /// frame gốc nhưng ở đây co theo nội dung + SafeArea (notch). Dùng trong
@@ -36,7 +37,10 @@ class AppHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: const BoxDecoration(gradient: AppGradients.header),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
       child: Material(
         color: Colors.transparent,
         child: SafeArea(
@@ -57,7 +61,7 @@ class AppHeader extends StatelessWidget {
                 ] else if (showBackButton) ...[
                   IconButton(
                     icon: const Icon(Icons.arrow_back),
-                    color: AppColors.onHeaderPrimary,
+                    color: AppColors.textPrimary,
                     tooltip: 'Quay lại',
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
