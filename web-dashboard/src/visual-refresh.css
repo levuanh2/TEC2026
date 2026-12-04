@@ -430,3 +430,17 @@ select.select:focus, input.search:focus {
 .fw.fw-shell .fw-ws-head__title > .fw-chip { margin-left: auto; }
 .fw.fw-shell .fw-carbon-empty { border-top: 1px solid var(--ac-rule); max-width: none; }
 .ph-focal__stats .ph-focal__of { font-size: 14px; color: var(--ac-forest-ink-2); }
+
+/* Demo account picker (Round 20): fills the email only, the password is still typed */
+.demo-accounts { margin-top: 26px; display: grid; gap: 10px; }
+.demo-accounts__title { margin: 0; color: var(--ac-ink); font-size: 13px; font-weight: 700; }
+.demo-accounts__list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.demo-accounts__item { display: grid; gap: 4px; min-height: 64px; padding: 12px 14px; text-align: left; border: 1px solid var(--ac-control-line); border-radius: 10px; background: #fff; color: var(--ac-ink); cursor: pointer; transition: border-color var(--ac-dur), box-shadow var(--ac-dur); }
+.demo-accounts__item strong { font-size: 14px; }
+.demo-accounts__item span { color: var(--ac-muted); font-size: 12.5px; line-height: 1.5; }
+.demo-accounts__item:hover { border-color: var(--ac-cta); }
+.demo-accounts__item:focus-visible { outline: 2px solid var(--ac-cta); outline-offset: 2px; }
+.demo-accounts__item[aria-pressed="true"] { border-color: var(--ac-cta); box-shadow: inset 0 0 0 1px var(--ac-cta); }
+.login-card .demo-accounts__note { margin: 0; color: var(--ac-muted); font-size: 12.5px; line-height: 1.6; }
+.login--scenic .demo-accounts + form { margin-top: 22px; }
+@media (max-width: 420px) { .demo-accounts__list { grid-template-columns: minmax(0, 1fr); } }

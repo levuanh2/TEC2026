@@ -26,6 +26,7 @@ import { AccountName, Sidebar } from './components/Sidebar'
 import { useMobileDrawer } from './components/useMobileDrawer'
 import { ForcedPasswordChange } from './components/ForcedPasswordChange'
 import { AuthScenery } from './components/BrandScenery'
+import { DemoAccountPicker, demoAccountsEnabled, type DemoAccount } from './components/DemoAccountPicker'
 import { prefetchFarmerScope } from './farmer/scope'
 import { isPublicPath } from './public/routes'
 import { PublicSite } from './public/PublicSite'
@@ -84,6 +85,18 @@ function ConfirmSignOut({ onConfirmed }: { onConfirmed: () => void }) {
 function Login({ done, ended, onSignOutConfirmed }: { done: (s: Session) => void; ended: AuthEndReason | null; onSignOutConfirmed: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [demoAccount, setDemoAccount] = useState<DemoAccount['id'] | null>(null)
+  const emailRef = useRef<HTMLInputElement>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  function pickDemoAccount(account: DemoAccount) {
+    if (emailRef.current) emailRef.current.value = account.email
+    if (passwordRef.current) {
+      passwordRef.current.value = ''
+      passwordRef.current.focus()
+    }
+    setDemoAccount(account.id)
+    setError('')
+  }
   const planReturn = selectedPlanReturn(sameOriginPath(new URLSearchParams(location.search).get('next')))
   const selection = planReturn ? readPlanSelection(planReturn.slice(planReturn.indexOf('?'))) : null
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -115,14 +128,16 @@ function Login({ done, ended, onSignOutConfirmed }: { done: (s: Session) => void
           </div>
         )}
         {ended === 'signed_out_unconfirmed' && !error && <ConfirmSignOut onConfirmed={onSignOutConfirmed} />}
+        {demoAccountsEnabled() && <DemoAccountPicker selected={demoAccount} onPick={pickDemoAccount} />}
         <form onSubmit={submit}>
           <label>
             Email
-            <input name="email" type="email" autoComplete="username" placeholder="Nhập địa chỉ email của bạn" required />
+            <input ref={emailRef} name="email" type="email" autoComplete="username" placeholder="Nhập địa chỉ email của bạn" required
+              onInput={() => setDemoAccount(null)} />
           </label>
           <label>
             Mật khẩu
-            <input name="password" type="password" autoComplete="current-password" placeholder="Nhập mật khẩu" required />
+            <input ref={passwordRef} name="password" type="password" autoComplete="current-password" placeholder="Nhập mật khẩu" required />
           </label>
           {error && <Notice kind="error">{error}</Notice>}
           <button className="btn login-submit" disabled={busy} aria-busy={busy}>
