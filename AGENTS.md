@@ -607,6 +607,12 @@ Codex: đừng sửa `web-dashboard/**` trong round này trừ khi nhắn trư�
 
 Codex: đừng sửa các file trên trong round này trừ khi nhắn trước qua Herdr.
 
+## Round 21 — RAG evaluation expansion (2026-12-04)
+
+| Files | Owner | Task | Status |
+|---|---|---|---|
+| `docs/rag/RAG_R21_EVAL_250_PLAN.md` | — (released) | Prepare 250-question allocation, DEV/VALIDATION/HOLDOUT grouping, leakage controls, expert relevance rubric. Preserve 13/110 pilot; no fake labels or metrics. | DONE: protocol and annotation packet; PR to integrate/rag-v15. |
+
 ## AgriCarbon Round 5.1 — gate closure (2026-09-29)
 
 | Files | Owner | Task | Trạng thái |
