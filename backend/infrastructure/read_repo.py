@@ -9,12 +9,13 @@ from __future__ import annotations
 import math
 
 import contextvars
+import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-from . import auth, memberships, profiling, supabase_clients
+from . import auth, memberships, profiling, request_deadline, supabase_clients
 from .auth_admin import must_change_password
 from .config import Settings
 
@@ -83,6 +84,7 @@ class ReadNotFoundError(Exception): pass
 class SupabaseReadRepository:
     def __init__(self, settings: Settings, token: str, client: Any | None = None):
         self._settings = settings
+        self._client_lock = threading.Lock()
         self._pooled = client is None
         if client is None:
             # Reused per caller token (see supabase_clients): already bound to
@@ -121,14 +123,26 @@ class SupabaseReadRepository:
                     return attempt()
                 except Exception as exc:  # noqa: BLE001 - re-raised unless it is one of the two retryable cases
                     if _is_clock_skew(exc) and not skew_retried:
+                        if not request_deadline.affords(_CLOCK_SKEW_WAIT_SECONDS):
+                            raise  # L1 #103 A1: the request cannot wait 1 s for the clock any more
                         skew_retried = True
                         time.sleep(_CLOCK_SKEW_WAIT_SECONDS)
                         continue
                     if not isinstance(exc, _TRANSPORT_ERRORS) or not self._pooled or transport_retries == 0:
                         raise
+                    if not request_deadline.affords(_RETRY_BACKOFF_SECONDS):
+                        # L1 #103 A1: at (or within one backoff of) the request deadline a transport error is not
+                        # worth a retry, and a timeout there is not a dead connection: no sleep, no client swap.
+                        raise
                     transport_retries -= 1
                     time.sleep(_RETRY_BACKOFF_SECONDS)
-                    self.client = supabase_clients.renew(self._settings, self.token, failed)
+                    fresh = supabase_clients.renew(self._settings, self.token, failed)
+                    # Several threads share this repository (`_concurrent`, the Q&A facts reads). Only
+                    # the one whose client is still the failed one swaps it; a slower thread must not
+                    # put back an older replacement over a newer one.
+                    with self._client_lock:
+                        if self.client is failed:
+                            self.client = fresh
 
     def _select(self, label: str, build: Callable[[Any], Any]) -> list[dict[str, Any]]:
         with profiling.observe(label):
@@ -329,6 +343,30 @@ class SupabaseReadRepository:
         params = {"p_crop_season_id": season_id, "p_query": query, "p_top_k": top_k}
         return self._select("rpc match_knowledge_chunks_lexical_demo",
                             lambda client: client.rpc("match_knowledge_chunks_lexical_demo", params))
+
+    def knowledge_evidence_state(self, season_id: str, chunk_ids: list[str], *, demo: bool = False) -> list[dict[str, Any]]:
+        """M7 E5: `public.knowledge_cited_evidence_state` under the caller's JWT, the answer-time re-validation of
+        cited chunks (same admissibility as retrieval, re-evaluated now). A chunk the caller can no longer
+        retrieve is simply absent; nothing about other tenants' documents is returned.
+        M7 E5.1: `p_integrity_status` asks for every row with its `integrity_status` (current / not_current /
+        demo_unverified) instead of silently excluding the rows that are not integrity-current."""
+        params = {"p_crop_season_id": season_id, "p_chunk_ids": list(chunk_ids), "p_demo": demo,
+                  "p_integrity_status": True}
+        return self._select("rpc knowledge_cited_evidence_state",
+                            lambda client: client.rpc("knowledge_cited_evidence_state", params))
+
+    def knowledge_evidence_admission(self, season_id: str, chunk_ids: list[str], *, demo: bool = False) -> list[dict[str, Any]]:
+        """M7 E5.1 gate 1: the same check over the RETRIEVED chunks, before any model call (the admission of
+        evidence into the model context). Same RPC, same caller's JWT, same answer."""
+        return self.knowledge_evidence_state(season_id, chunk_ids, demo=demo)
+
+    def knowledge_evidence_awaiting_recheck(self, season_id: str) -> bool:
+        """M7 E5.2: one boolean for the caller's own season scope: is an approved, verified version suspended (not
+        admitted in the current pin generation)? Explanation only; never admits anything."""
+        rows = self._select("rpc knowledge_evidence_awaiting_recheck",
+                            lambda client: client.rpc("knowledge_evidence_awaiting_recheck",
+                                                      {"p_crop_season_id": season_id}))
+        return bool(rows and rows[0].get("awaiting") is True)
 
     def recommendations(self, season_id: str) -> list[dict[str, Any]]:
         self._one("crop_seasons", season_id)
