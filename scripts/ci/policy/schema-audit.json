@@ -897,6 +897,34 @@
    ],
    "security_definer": true
   },
+  "private.knowledge_reattestation_guard()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_reattestation_no_truncate()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_reattestation_precondition_problem(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_reattestation_prior(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
   "private.knowledge_record_citation_event(uuid,uuid,text,text,boolean,text,jsonb,jsonb)": {
    "config": [
     "search_path=\"\""
@@ -924,6 +952,20 @@
    ],
    "execute": [],
    "security_definer": true
+  },
+  "private.knowledge_record_reattestation(uuid,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_record_reattestation_report(uuid,text,text,text,text,jsonb,jsonb,jsonb)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
   },
   "private.knowledge_register_verifier_key(text,bytea,text)": {
    "config": [
@@ -1019,6 +1061,13 @@
    ],
    "execute": [],
    "security_definer": false
+  },
+  "private.knowledge_set_verifier_key_status(text,text,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
   },
   "private.knowledge_snapshot_sha256(jsonb)": {
    "config": [
