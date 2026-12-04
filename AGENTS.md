@@ -626,3 +626,10 @@ Codex: đừng sửa các file trên trong round này trừ khi nhắn trước 
 | `backend/**`, `supabase/migrations/20260929120000_*` + rollback, `web-dashboard/**`, `app/lib/**` + `app/test/**` + `app/pubspec.*`, `docs/WEB_LOGIC_UAT_ROUND5.md` | — (released) | Round 5.1: offline expired-session (máy thật), Carbon p95 < 3 s, Management request cố định, phân trang Home/Journal, harvest-area invariant mọi write path, MRV export (PDF/XLSX/JSON), skip audit. **Không** đổi công thức/hệ số/GWP/methodology. Branch `fix/agricarbon-round5-logic-integrity`, commit local, chưa push/merge/deploy. | — (released) · **DONE**: xem `docs/WEB_LOGIC_UAT_ROUND5.md` §16 |
 
 Codex: đừng sửa các file trên trong round này trừ khi nhắn trước qua Herdr.
+
+
+## Round 21 — Demo data drift and restore (2026-12-04)
+
+| Files | Owner | Task | Status |
+|---|---|---|---|
+| `scripts/demo/demo_data_drift.py`, `backend/tests/test_demo_data_drift.py`, `docs/DEMO_DATA_DRIFT_ROUND21.md` | — (released) | Demo drift restore, tenant/FK/concurrency checks, independent owner approval and derived refresh workflow. No hosted mutation. | DONE: focused local DB tests 20/20; PR to main. |
