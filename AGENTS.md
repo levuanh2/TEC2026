@@ -607,6 +607,12 @@ Codex: đừng sửa `web-dashboard/**` trong round này trừ khi nhắn trư�
 
 Codex: đừng sửa các file trên trong round này trừ khi nhắn trước qua Herdr.
 
+## Round 21 — Vietnamese agriculture corpus candidates (2026-12-04)
+
+| Files | Owner | Task | Status |
+|---|---|---|---|
+| `docs/rag/RAG_R21_VIETNAM_SOURCE_CANDIDATES.md` | — (released) | Research and classify official source candidates across four crop groups; record rights/effective/extraction gaps. No ingest or expert approval. | DONE: 9 candidates documented for review; PR to integrate/rag-v15. |
+
 ## AgriCarbon Round 5.1 — gate closure (2026-09-29)
 
 | Files | Owner | Task | Trạng thái |
