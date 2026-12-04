@@ -28,7 +28,7 @@ from tests.test_rag_question_rate_limit import (  # noqa: E402
 
 USER_C = "33333333-3333-4333-8333-333333333333"
 ME_KEYS = {"user_id", "full_name", "organization_memberships", "farm_memberships", "roles",
-           "must_change_password", "ai_qa_available"}
+           "must_change_password", "ai_qa_available", "ai_qa_rule_recommendations"}
 
 
 @dataclass
@@ -216,3 +216,29 @@ def test_read_answer_for_a_visible_member_makes_no_model_call():
     assert response.json()["provenance"]["llm_calls"] == 0
     assert response.json()["provenance"]["answer_source"] == "system_composed"
     assert SEASON_ID  # the fixture season the route answered for
+
+
+# -- Round 18: ai_qa_rule_recommendations -------------------------------------------------------
+
+def rules_service(allowed, rule_users):
+    return RagQuestionService(carbon_service=Carbon(), write_gate=gate(), action_tier_enabled=False,
+                              allowed_user_ids=allowed, rule_recommendation_user_ids=rule_users)
+
+
+@pytest.mark.parametrize("allowed, rule_users, expected", [
+    (frozenset({USER_A}), frozenset({USER_A}), True),
+    (frozenset({USER_A}), frozenset({USER_B}), False),     # cohort member, not a rule account
+    (frozenset({USER_A}), frozenset(), False),             # feature off
+    (frozenset({USER_B}), frozenset({USER_A}), False),     # rule-listed but outside the cohort
+], ids=["listed", "not_listed", "off", "outside_cohort"])
+def test_rule_recommendations_only_for_listed_cohort_members(allowed, rule_users, expected):
+    body = me(app_client(rules_service(allowed, rule_users), MeReader(user=USER_A))).json()
+    assert body["ai_qa_rule_recommendations"] is expected
+    assert body["ai_qa_available"] is (USER_A in allowed)
+
+
+def test_rule_recommendations_hidden_without_q_and_a_or_with_a_pending_password():
+    assert me(no_qa_client(MeReader(user=USER_A))).json()["ai_qa_rule_recommendations"] is False
+    pending = MeReader(user=USER_A, must_change=True)
+    body = me(app_client(rules_service(frozenset({USER_A}), frozenset({USER_A})), pending)).json()
+    assert body["ai_qa_rule_recommendations"] is False

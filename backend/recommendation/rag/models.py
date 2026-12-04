@@ -166,6 +166,8 @@ class FactKind(StrEnum):
     BENCHMARK = "benchmark"
     COMPARISON_SEASON = "comparison_season"
     WHAT_IF = "what_if"
+    #: A published public statistic (Round 17: FAOSTAT national rice CH4), not season data.
+    REFERENCE_STATISTIC = "reference_statistic"
 
 
 #: Usage by trusted source kind. Stored recommendation signals (title,
@@ -182,6 +184,7 @@ FACT_USAGE: dict[FactKind, FactUsage] = {
     FactKind.CV_SIGNAL: FactUsage.INFORMATIONAL_SAFE,
     FactKind.BENCHMARK: FactUsage.INFORMATIONAL_SAFE,
     FactKind.COMPARISON_SEASON: FactUsage.INFORMATIONAL_SAFE,
+    FactKind.REFERENCE_STATISTIC: FactUsage.INFORMATIONAL_SAFE,
     FactKind.RULE_SIGNAL: FactUsage.ACTION_CONTEXT,
     FactKind.WHAT_IF: FactUsage.ACTION_CONTEXT,
 }

@@ -75,8 +75,16 @@ def _vietnamese_number(value: int | float) -> str:
     return sign + f"{int(whole):,}".replace(",", ".") + ("," + fraction if fraction else "")
 
 
+#: Round 17 display precision of the answer TEXT only, per unit (half-even, then shortest form):
+#: "9.066,13914 kg CO2e" reads as "9.066,1 kg CO2e". The fact list of the response keeps the
+#: exact stored value, and units not listed here are shown exactly as stored.
+DISPLAY_DECIMALS: dict[str, int] = {"kg CO2e": 1, "kg CO2e/kg": 3, "kg": 1, "m3": 1, "m3/kg": 3, "kg/kg": 3,
+                                    "VND/kg": 0}
+
+
 def format_fact(fact: GroundedFact) -> str:
-    """Display text of one fact: its value as stored plus its own unit."""
+    """Display text of one fact: its value (rounded for display per `DISPLAY_DECIMALS`) plus its
+    own unit."""
     value = fact.value
     if value is None:
         return MISSING_FACT_TEXT
@@ -84,6 +92,9 @@ def format_fact(fact: GroundedFact) -> str:
         return _BOOLEAN_TEXT[value]
     if isinstance(value, str):
         return value
+    decimals = DISPLAY_DECIMALS.get(fact.unit or "")
+    if decimals is not None and isinstance(value, float):
+        value = float(round(Decimal(repr(value)), decimals))
     number = _vietnamese_number(value)
     return number if not fact.unit or fact.unit in _UNITLESS else f"{number} {fact.unit}"
 

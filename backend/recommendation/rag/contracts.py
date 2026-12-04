@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .intents import AccessLevel
-from .models import AuthorizedSeasonScope, EvidenceChunk, HypotheticalChange, RetrievalQuery, WhatIfResult
+from .models import AuthorizedSeasonScope, EvidenceChunk, GroundedFact, HypotheticalChange, RetrievalQuery, WhatIfResult
 
 if TYPE_CHECKING:
     from .answers import GenerationInput
@@ -85,3 +85,10 @@ class AnswerGenerator(Protocol):
 
 class WhatIfSimulator(Protocol):
     def simulate(self, scope: AuthorizedSeasonScope, change: HypotheticalChange) -> WhatIfResult: ...
+
+
+class ReferenceFactsSource(Protocol):
+    """Published public statistics (no tenant, no season) a READ answer may state, selected for
+    one question (`reference.NationalReferenceStatistics`). Pure: no I/O at answer time."""
+
+    def facts_for(self, question: str) -> Sequence[GroundedFact]: ...

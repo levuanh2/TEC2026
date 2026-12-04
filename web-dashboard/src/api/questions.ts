@@ -25,6 +25,8 @@ export interface TrustedFact {
   value: string | number | boolean | null
   unit: string | null
   source: string
+  /** Trusted provenance (e.g. FAOSTAT dataset, method, flag for a `reference_statistic`). */
+  provenance?: Record<string, string | number | boolean | null>
 }
 
 export interface AnswerRecommendation {
@@ -40,6 +42,10 @@ export interface StoredRecommendation {
   type: string
   title: string | null
   status: string | null
+  reason?: string | null
+  /** Carbon Engine what-if totals of the stored rule outcome (kg CO2e), when it has them. */
+  co2eBeforeKg?: number | null
+  co2eAfterKg?: number | null
 }
 
 export interface QuestionAnswer {
@@ -77,12 +83,16 @@ export const mapAnswer = (x: any): QuestionAnswer => ({
   })),
   facts: (x.trusted_facts ?? []).map((f: any) => ({
     factId: f.fact_id, kind: f.kind, value: f.value ?? null, unit: f.unit ?? null, source: f.source,
+    provenance: f.provenance && typeof f.provenance === 'object' ? f.provenance : {},
   })),
   recommendations: (x.recommendations ?? []).map((r: any) => ({
     title: r.title, actions: Array.isArray(r.actions) ? r.actions : [], ruleCode: r.rule_code ?? null,
   })),
   storedRecommendations: (x.signals ?? []).map((s: any) => ({
     ruleCode: s.rule_code, type: s.type, title: s.title ?? null, status: s.status ?? null,
+    reason: s.reason ?? null,
+    co2eBeforeKg: typeof s.co2e_total_kg_before === 'number' ? s.co2e_total_kg_before : null,
+    co2eAfterKg: typeof s.co2e_total_kg_after === 'number' ? s.co2e_total_kg_after : null,
   })),
   answerSource: x.provenance?.answer_source === 'model_generated' ? 'model_generated' : 'system_composed',
   model: x.provenance?.model ?? null,

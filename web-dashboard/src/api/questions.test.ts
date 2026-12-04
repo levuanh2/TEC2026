@@ -42,8 +42,24 @@ describe('askSeasonQuestion', () => {
     const mapped = mapAnswer({ ...BODY, signals: [{ rule_code: 'data.completeness.water', type: 'data_task',
                                                     title: 'Bổ sung lượng nước tưới', status: 'generated', reason: 'x' }] })
     expect(mapped.storedRecommendations).toEqual([{ ruleCode: 'data.completeness.water', type: 'data_task',
-                                                    title: 'Bổ sung lượng nước tưới', status: 'generated' }])
+                                                    title: 'Bổ sung lượng nước tưới', status: 'generated',
+                                                    reason: 'x', co2eBeforeKg: null, co2eAfterKg: null }])
     expect(mapAnswer(BODY).storedRecommendations).toEqual([])
+  })
+
+  it('keeps the Carbon Engine before/after totals of a stored rule outcome only when they are numbers', () => {
+    const mapped = mapAnswer({ ...BODY, signals: [
+      { rule_code: 'awd', type: 'optimization', title: 'T', co2e_total_kg_before: 2900, co2e_total_kg_after: 2300 },
+      { rule_code: 'b', type: 'optimization', title: 'T', co2e_total_kg_before: '1', co2e_total_kg_after: null },
+    ] })
+    expect(mapped.storedRecommendations.map((s) => [s.co2eBeforeKg, s.co2eAfterKg])).toEqual([[2900, 2300], [null, null]])
+  })
+
+  it('maps the trusted provenance of a reference statistic', () => {
+    const mapped = mapAnswer({ ...BODY, trusted_facts: [{ fact_id: 'reference.faostat_vn_rice.2019.ch4_kt',
+      kind: 'reference_statistic', value: 1315.193, unit: 'kt CH4', source: 'faostat',
+      provenance: { source: 'FAOSTAT (FAO)', method: 'FAO TIER 1' } }] })
+    expect(mapped.facts[0].provenance).toEqual({ source: 'FAOSTAT (FAO)', method: 'FAO TIER 1' })
   })
 
   it('maps the error envelope', async () => {

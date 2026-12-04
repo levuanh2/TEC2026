@@ -68,6 +68,10 @@ what_if_scenario?}`. It has no organization, farm, tenant or filter field, and u
   error while deciding). It reads no quota, calls no model, reads no season and never describes
   another account. The web shows the Q&A panel only when its build flag is on AND this field is
   `true`; a missing or non-boolean value hides it. Visibility is not authorization.
+- **Rule recommendations (`GET /v1/me` `ai_qa_rule_recommendations`, Round 18):** true only when `ai_qa_available`
+  is true AND the account is listed in `RAG_QA_RULE_RECOMMENDATIONS_USER_IDS` (with `RAG_QA_RULE_RECOMMENDATIONS_ENABLED=true`;
+  `*` refused). The web offers "Gợi ý hành động" (stored Carbon Engine rule recommendations, no model) only then; every
+  other account gets 503 `action_tier_disabled` for `recommend`, as before.
 - **Switch:** the route is OFF unless `RAG_QA_ENABLED=true`, and returns 503
   `backend_not_configured` while off.
 - **Further reading:** `docs/rag/RAG_V1_ARCHITECTURE.md`.
