@@ -548,6 +548,7 @@ def list_scenarios() -> dict[str, Any]:
 def get_me(request: Request, repo: SupabaseReadRepository = Depends(_read_repo)) -> dict[str, Any]:
     me = _read_or_404(repo.me)
     me["ai_qa_available"] = _ai_qa_available(request, me)
+    me["ai_qa_rule_recommendations"] = me["ai_qa_available"] and _ai_qa_rule_recommendations(request, me)
     return me
 
 
@@ -569,6 +570,20 @@ def _ai_qa_available(request: Request, me: dict[str, Any]) -> bool:
         return False
     try:
         return provide().in_cohort(str(me["user_id"])) is True
+    except Exception as exc:  # noqa: BLE001 - visibility must never break /v1/me; hide instead
+        logger.warning("rag_question_capability_unavailable type=%s", type(exc).__name__)
+        return False
+
+
+def _ai_qa_rule_recommendations(request: Request, me: dict[str, Any]) -> bool:
+    """Round 18: whether the web may OFFER "Gợi ý hành động" (model-free, stored rule
+    recommendations) to this verified caller. Same source of truth as the questions route
+    (`rule_recommendations_for`), visibility only, fails closed."""
+    provide = request.app.dependency_overrides.get(_rag_question_service)
+    if provide is None:
+        return False
+    try:
+        return provide().rule_recommendations_for(str(me["user_id"])) is True
     except Exception as exc:  # noqa: BLE001 - visibility must never break /v1/me; hide instead
         logger.warning("rag_question_capability_unavailable type=%s", type(exc).__name__)
         return False
