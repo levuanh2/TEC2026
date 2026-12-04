@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from knowledge.models import Block, ParsedDocument
-from recommendation.rag.local_retrieval import (
+from scripts.local_rag_retrieval import (
     Filter, abstain, bm25, conflict_candidates, dense, hybrid, prepare, search,
     verify_citations,
 )

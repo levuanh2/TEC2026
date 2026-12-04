@@ -611,7 +611,7 @@ Codex: đừng sửa các file trên trong round này trừ khi nhắn trước 
 
 | Files | Owner | Task | Status |
 |---|---|---|---|
-| `backend/recommendation/rag/local_retrieval.py`, `backend/tests/test_rag_local_retrieval.py`, `docs/rag/RAG_R21_LOCAL_RETRIEVAL.md` | — (released) | Local-only BM25/dense/hybrid/rerank research harness with metadata, citation and abstention gates using synthetic fixtures. No hosted wiring or paid API. | DONE: 112 focused pipeline/evaluation tests passed; PR to integrate/rag-v15. |
+| `backend/scripts/local_rag_retrieval.py`, `backend/tests/test_rag_local_retrieval.py`, `docs/rag/RAG_R21_LOCAL_RETRIEVAL.md` | — (released) | Local-only BM25/dense/hybrid/rerank research harness with metadata, citation and abstention gates using synthetic fixtures. No hosted wiring or paid API. | DONE: 225 focused tests including architecture passed; PR to integrate/rag-v15. |
 
 ## AgriCarbon Round 5.1 — gate closure (2026-09-29)
 
