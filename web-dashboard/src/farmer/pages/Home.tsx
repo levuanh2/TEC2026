@@ -2,7 +2,7 @@ import type { CurrentUser } from '../../api/me'
 import type { Activity } from '../../types'
 import { Link } from '../../ui'
 import { greeting, localDay, longDay } from '../activityView'
-import { useActivityMutations } from '../ActivityForms'
+import { QuickActions, useActivityMutations } from '../ActivityForms'
 import type { QueryState } from '../data'
 import { MiniTimeline } from '../journal'
 import { Chip, Empty, ErrorPanel, Flash, MoreLink, Section, Sk, SkBlock } from '../kit'
@@ -12,7 +12,7 @@ import { useWritableSeason } from '../writeAccess'
 import { NoActiveSeason } from '../StartSeason'
 import { HOME_RECENT, primarySeason, useActivitySummary, useCarbonReadiness, useMetrics, useRecentActivities, useScope, type SeasonCtx } from '../scope'
 import type { ActivitySummary } from '../../api/crops'
-import { FieldBanner } from '../../components/BrandScenery'
+import { FocalPanel } from '../../components/PhuSa'
 
 /** While the scope itself is loading, dependent sections are still "loading" too. */
 function pending<T>(state: QueryState<T>, scopeLoading: boolean): QueryState<T> {
@@ -21,7 +21,10 @@ function pending<T>(state: QueryState<T>, scopeLoading: boolean): QueryState<T> 
 
 /**
  * Farmer Home answers one question — what do I do next on this season — and
- * then gets out of the way. Four regions, in the farmer's reading order:
+ * then gets out of the way. "Phù Sa" (2026-12): the season sits on the page's
+ * one dark panel, the next action beside it in grain gold, and six big
+ * quick-record tiles follow so the most common job is one tap away.
+ * Regions, in the farmer's reading order:
  *
  *   A. which season this is (one compact bar)
  *   B. ONE next action, decided from the server's state
@@ -60,7 +63,6 @@ export function FarmerHome({ viewer }: { viewer: CurrentUser }) {
 
   return (
     <>
-      <FieldBanner farmer />
       <header className="fw-greet fw-greet--compact">
         <div>
           <p className="fw-greet__hello">{greeting()}{name ? `, ${name}` : ''}</p>
@@ -81,6 +83,12 @@ export function FarmerHome({ viewer }: { viewer: CurrentUser }) {
           onAct={action?.kind === 'record' && primaryWriteCtx ? () => mutations.openPicker(primaryWriteCtx) : undefined}
         />
       </div>
+
+      {primaryWriteCtx && (
+        <Section className="fw-area-quick" title="Ghi nhanh công việc">
+          <QuickActions seasons={[primaryWriteCtx]} mutations={mutations} />
+        </Section>
+      )}
 
       {sid && (
         <Section className="fw-area-summary" title="Tổng quan vụ này">
@@ -103,7 +111,12 @@ function HomeHero({ scope, primary, summary }: { scope: QueryState<{ farms: unkn
   if (scope.loading) return <HeroSkeleton />
   if (scope.error) return <ErrorPanel error={scope.error} onRetry={scope.reload} />
   if (!primary) return <NoActiveSeason purpose="home" />
-  return <SeasonContextBar ctx={primary} journal={summary ? { firstSeedingAt: summary.firstSeedingAt, lastHarvestAt: summary.lastHarvestAt } : undefined} />
+  // "Phù Sa": the season the farmer is working is the page's one dark panel.
+  return (
+    <FocalPanel single className="fw-home-focal" label="Vụ đang canh tác">
+      <SeasonContextBar ctx={primary} journal={summary ? { firstSeedingAt: summary.firstSeedingAt, lastHarvestAt: summary.lastHarvestAt } : undefined} />
+    </FocalPanel>
+  )
 }
 
 export function HeroSkeleton() {

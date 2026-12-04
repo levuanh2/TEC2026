@@ -5,11 +5,14 @@ import { exceptionsOf, queueGaps, useOperations, type Exception, type OpsRow, ty
 import { readTime, StaleNotice } from '../query/StaleNotice'
 import { label } from '../vocab'
 import { perKg as perKgFmt } from '../format'
-import { FieldBanner } from '../components/BrandScenery'
+import { FocalPanel, MrvPipeline } from '../components/PhuSa'
+import { num } from '../format'
 
-/* Management is an operations workspace: the queue of work comes first, a
- * summary second, and there is no chart on this page. Every row is something
- * a cooperative officer can act on, with the action next to it.
+/* Management is an operations workspace. "Phù Sa" (2026-12): the page opens
+ * on ONE focal figure — the cooperative's emission intensity over the seasons
+ * already calculated — then the season pipeline, then the work tiles and the
+ * queue. Every row is still something a cooperative officer can act on, with
+ * the action next to it; every figure comes from rows this page already read.
  */
 
 const SEVERITY: Record<Severity, { label: string; role: string; icon: 'warning' | 'info' | 'clock' }> = {
@@ -73,7 +76,6 @@ export function OperationsOverview({ organizationId }: { organizationId: string 
 
   return (
     <section className="ops">
-      <FieldBanner />
       <header className="ops__head">
         <div>
           <h1>Hôm nay cần xử lý gì?</h1>
@@ -97,6 +99,9 @@ export function OperationsOverview({ organizationId }: { organizationId: string 
         <>
 
       {ops.stale && <StaleNotice error={ops.stale.error} updatedAt={ops.stale.updatedAt} onRetry={ops.reload} />}
+
+      <OpsFocal ops={ops} rows={rows} counts={counts} />
+      <OpsPipeline ops={ops} rows={rows} />
 
       <div className="ops-sum">
         {summaryTiles(counts, ops).map((t) => (
@@ -122,6 +127,71 @@ export function OperationsOverview({ organizationId }: { organizationId: string 
         </>
       )}
     </section>
+  )
+}
+
+/** The focal panel: the cooperative's emission intensity, weighted by
+ *  production over the seasons that have a stored result (Σ CO₂e ÷ Σ yield,
+ *  where a season's yield is its total ÷ its per-kg figure). No result yet →
+ *  it says so; a failed Carbon read → "—" with the reason above it. */
+function OpsFocal({ ops, rows, counts }: { ops: OpsState; rows: OpsRow[]; counts: { missing: number; ready: number; stale: number } }) {
+  const failed = Boolean(ops.seasons.error || ops.carbon.error)
+  const loading = !failed && (ops.seasons.loading || ops.carbon.loading)
+  const done = rows.filter((r) => r.carbon === 'calculated' && r.carbonPerKg != null && r.carbonPerKg > 0 && r.totalCo2eKg != null)
+  const total = done.reduce((a, r) => a + (r.totalCo2eKg ?? 0), 0)
+  const produce = done.reduce((a, r) => a + (r.totalCo2eKg ?? 0) / (r.carbonPerKg as number), 0)
+  const intensity = produce > 0 ? total / produce : null
+  const unknown = <span aria-label="Chưa có số liệu">—</span>
+  const fig = (v: number | null, max = 2) => (failed || loading || v == null ? unknown : num(v, { max }))
+  return (
+    <FocalPanel label="Cường độ phát thải của hợp tác xã">
+      <div>
+        <p className="ph-focal__eyebrow">Cường độ phát thải trung bình của HTX</p>
+        <div className="ph-focal__hero">
+          <span className="ph-num" data-testid="ops-focal-figure">{fig(intensity)}</span>
+          <span className="ph-focal__unit">kg CO₂e<br />trên mỗi kg lúa</span>
+        </div>
+        <p className="ph-focal__note">
+          {failed ? 'Chưa đọc được trạng thái Carbon nên chưa có số.'
+            : loading ? 'Đang đọc kết quả Carbon của từng vụ…'
+              : done.length ? `Tính theo sản lượng trên ${done.length} vụ đã có kết quả.`
+                : 'Chưa vụ nào có kết quả Carbon — số sẽ hiện khi vụ đầu tiên được tính.'}
+        </p>
+        <div className="ph-focal__stats">
+          <div><b>{failed || loading ? unknown : <>{done.length}<small className="ph-focal__of">/{rows.length}</small></>}</b><span>vụ đã tính carbon</span></div>
+          <div><b>{fig(done.length ? total / 1000 : null, 1)}</b><span>t CO₂e đã tính</span></div>
+          <div><b>{ops.seasons.loading || ops.seasons.error ? unknown : rows.length}</b><span>vụ đang theo dõi</span></div>
+        </div>
+      </div>
+      <div className="ph-focal__side">
+        <h2>Việc làm ngay</h2>
+        <p>{failed ? 'Số việc sẽ hiện khi đọc được trạng thái Carbon.' : `${counts.ready} vụ đủ dữ liệu, chỉ cần bấm tính · ${counts.stale} vụ cần tính lại · ${counts.missing} vụ còn thiếu dữ liệu.`}</p>
+        <Link to="/carbon?loc=ready" className="ph-cta"><Ico name="carbon" size={16} />Mở danh sách sẵn sàng tính</Link>
+        <Link to="/data-gaps?loc=missing" className="ph-cta ph-cta--ghost"><Ico name="warning" size={16} />Xem vụ thiếu dữ liệu</Link>
+      </div>
+    </FocalPanel>
+  )
+}
+
+/** Season progress as counted stages, from the same rows the tiles count. */
+function OpsPipeline({ ops, rows }: { ops: OpsState; rows: OpsRow[] }) {
+  if (ops.seasons.loading || ops.seasons.error) return null
+  const carbonKnown = !ops.carbon.error && !ops.carbon.loading
+  const mrvKnown = !ops.mrv.error && !ops.mrv.loading
+  const settled = (s?: string) => s === 'verified' || s === 'closed'
+  return (
+    <MrvPipeline
+      title={`Tiến độ vụ mùa → MRV · ${rows.length} vụ`}
+      note="Mỗi bước đếm số vụ đã qua bước đó; bước mất nhiều vụ nhất được đánh dấu là điểm nghẽn."
+      total={rows.length}
+      stages={[
+        { key: 'season', group: 'Đo đạc', name: 'Vụ đang theo dõi', value: rows.length },
+        { key: 'data', group: 'Đo đạc', name: 'Đủ dữ liệu canh tác', value: carbonKnown ? rows.filter((r) => r.data === 'complete').length : null },
+        { key: 'carbon', group: 'Báo cáo', name: 'Đã tính carbon', value: carbonKnown ? rows.filter((r) => r.carbon === 'calculated').length : null },
+        { key: 'case', group: 'Báo cáo', name: 'Có hồ sơ MRV', value: mrvKnown ? rows.filter((r) => r.mrv).length : null },
+        { key: 'verified', group: 'Thẩm định', name: 'Đã thẩm định', value: mrvKnown ? rows.filter((r) => settled(r.mrv?.status)).length : null },
+      ]}
+    />
   )
 }
 
