@@ -2,6 +2,10 @@
 
 This branch targets `integrate/rag-v15` and does not wire a new answer path or deploy anything. `backend/scripts/local_rag_retrieval.py` is a pure local comparison harness. It reuses the existing versioned `knowledge.normalize` and `knowledge.chunking` stages. No corpus document is added. It remains in the offline scripts boundary; the app and frozen knowledge module inventory are unchanged.
 
+`backend/scripts/` is a CI-guarded path. A follow-up commit records the required
+`CI-Policy-Change` review reason: the executable script is offline-only, reads caller-supplied
+fixtures, and does not alter CI jobs, production routing, source approval, or hosted data.
+
 ## Capabilities exercised
 
 | Stage | Local implementation | Boundary |
