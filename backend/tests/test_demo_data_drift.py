@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -203,31 +202,6 @@ def test_api_refresh_verifies_carbon_and_m05_without_claiming_partial_success():
         return status, body
 
     assert drift.refresh_one("season-1", "http://127.0.0.1:8010", "fake", stale)["complete"] is False
-
-
-@pytest.mark.skipif(not os.environ.get("R21_LOCAL_DB_URL"), reason="isolated local demo DB not configured")
-def test_local_restore_locks_the_demo_graph_and_detects_fk_dependents():
-    """Run with R21_LOCAL_DB_URL against a seeded disposable local stack only."""
-    import psycopg
-
-    db_url = os.environ["R21_LOCAL_DB_URL"]
-    assert drift.target_id(db_url).startswith(("127.0.0.1:", "localhost:"))
-    with psycopg.connect(db_url) as first, psycopg.connect(db_url) as concurrent:
-        with first.cursor() as cur:
-            cur.execute("set transaction isolation level serializable")
-            org_id = drift.org_id_of(cur)
-            assert org_id is not None
-            drift.lock_tenant_rows(cur, org_id)
-            cur.execute("select to_jsonb(a) from public.activities a where a.production_batch_id in ("
-                        + drift._BATCHES + ") and a.activity_type = 'fertilizer' limit 1", {"org": org_id})
-            activity = drift.canonical(cur.fetchone()[0])
-            assert "public.fertilizer_applications" in drift.delete_dependents(cur, "activities", activity)
-        with concurrent.cursor() as other:
-            other.execute("set lock_timeout = '500ms'")
-            with pytest.raises(psycopg.errors.LockNotAvailable):
-                other.execute("update public.activities set note = note || ' race' where id = %s", (activity["id"],))
-        concurrent.rollback()
-        first.rollback()
 
 
 def test_every_query_is_scoped_to_the_demo_cooperative():

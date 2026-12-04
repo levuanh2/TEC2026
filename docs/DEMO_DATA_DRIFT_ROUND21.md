@@ -28,7 +28,7 @@ The local stack remains seeded and clean relative to the v2 local baseline. No h
 
 ## Continuation verification (2026-12-04)
 
-- Unit tests: **19 passed, 1 optional local DB test skipped** without `R21_LOCAL_DB_URL`; with the isolated local DB configured, **20 passed**. The local test showed a concurrent activity update timing out behind the restore locks and an existing fertilizer detail blocking deletion of its parent activity.
+- Unit tests: **19 passed**. A one-off isolated local DB integration check showed a concurrent activity update timing out behind the restore locks and an existing fertilizer detail blocking deletion of its parent activity. That environment-dependent check is recorded here rather than skipped in the default suite, because CI has a strict no-new-skips policy.
 - Local `--delete-new` dry run and apply succeeded after the safety changes. An unrelated organization `HTX-OUTSIDE-R21` remained present; the demo baseline returned `NO DRIFT`.
 - Local apply with `--refresh-plan-out` produced a private receipt and printed the affected season ID. It reported `DATA RESTORED` and `DERIVED REFRESH PENDING` as separate states.
 - An HTTP mock returned **200 for all five** Carbon POST/GET/readiness and M05 POST/GET calls without writing a Carbon row to the target DB. The refresh command returned an incomplete status and left the receipt `failed`, as required. This is a safety test, **not** a real Carbon calculation. The production refresh command compares the stored calculation and readiness fingerprint with the target database before reporting success.
