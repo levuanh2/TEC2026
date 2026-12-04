@@ -122,7 +122,7 @@ def test_official_labels_apply_the_adr_rule_against_the_baseline(tmp_path):
     assert out["label_status"]["official"] is True and out["label_status"]["label_set_sha256"] == sha
     assert out["best_by_metric"]["mrr@10"] == ["dense"] and out["best_by_metric"]["hit@5"] == ["dense"]
     assert out["decision"]["dense"]["replaces_baseline"] is True
-    assert out["conclusion"].endswith("['dense']")
+    assert out["conclusion"].endswith("['dense']; selected 'dense'") and out["selected"] == "dense"
     assert out["methods"]["lexical"]["latency_ms"]["p50"] is not None
 
 
@@ -142,8 +142,9 @@ def test_a_better_score_below_the_adr_margin_keeps_the_baseline(tmp_path):
 
 
 def test_a_category_losing_two_queries_blocks_the_candidate(tmp_path):
-    rows = ([_row(f"c{i}", category="concept", **VALID) for i in range(2)]
-            + [_row(f"p{i}", category="procedure", **VALID) for i in range(6)])
+    # protocol V2: only cells with >= 10 queries are compared (here both are)
+    rows = ([_row(f"c{i}", category="concept", **VALID) for i in range(10)]
+            + [_row(f"p{i}", category="procedure", **VALID) for i in range(30)])
     path = _write(tmp_path, rows)
     queries, prov, sha = load_eval_set(path), load_provenance(path), file_sha256(path)
 
@@ -155,17 +156,36 @@ def test_a_category_losing_two_queries_blocks_the_candidate(tmp_path):
 
     out = compare_methods(queries, {"lexical": lexical, "dense": dense}, prov, set_sha256=sha)
     assert out["decision"]["dense"]["improvement"] > 0.05
-    assert out["decision"]["dense"]["category_losses"] == {"concept": 2}
+    assert out["decision"]["dense"]["category_losses"] == {"concept": 10}
     assert out["decision"]["dense"]["replaces_baseline"] is False
 
 
+FROZEN = {"method": "lexical", "rpc": "match_knowledge_chunks_lexical", "top_k": 8}
+
+
 def test_holdout_scores_one_frozen_configuration_and_never_selects(tmp_path):
+    from rag_eval_framework import config_sha256
     queries, prov, sha = _official(tmp_path, split="holdout")
     with pytest.raises(EvalSetError):
         compare_methods(queries, {"lexical": good, "dense": bad}, prov, set_sha256=sha)
-    out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha)
+    out = compare_methods(queries, {"lexical": good, "dense": None}, prov, set_sha256=sha,
+                          configs={"lexical": FROZEN}, frozen_config_sha256=config_sha256(FROZEN))
+    assert out["frozen_config_sha256"] == config_sha256(FROZEN)
     assert out["decision"] is None and out["best_by_metric"] is None
-    assert out["conclusion"].startswith("NO CONCLUSION: methods are chosen on DEV only")
+    assert out["conclusion"].startswith("NO CONCLUSION: methods are chosen on DEV or VALIDATION only")
+
+
+def test_validation_chooses_between_tuned_configurations_with_the_same_rule(tmp_path):
+    queries, prov, sha = _official(tmp_path, split="validation")
+    out = compare_methods(queries, {"lexical": bad, "dense": good}, prov, set_sha256=sha)
+    assert out["decision"]["dense"]["replaces_baseline"] is True and out["selected"] == "dense"
+
+
+def test_validation_labels_that_are_drafts_still_give_no_conclusion(tmp_path):
+    path = _write(tmp_path, [_row("q1", split="validation"), _row("q2", split="validation")])
+    out = compare_methods(load_eval_set(path), {"lexical": bad, "dense": good}, load_provenance(path),
+                          set_sha256=file_sha256(path))
+    assert out["decision"] is None and "not expert-validated" in out["conclusion"]
 
 
 def test_too_few_methods_or_no_queries_give_no_conclusion(tmp_path):
@@ -240,3 +260,59 @@ def test_unjudged_answers_are_refused_and_empty_inputs_give_no_rate():
     out = answer_metrics([_answer([])])
     assert out["citation_accuracy"]["rate"] is None and out["unsupported_claim_rate"]["rate"] is None
     assert out["answers_without_citation"] == ["q1"]
+
+
+def test_holdout_needs_the_configuration_frozen_on_validation(tmp_path):
+    """Round 16 D: a holdout run names the frozen configuration by hash; another configuration is refused."""
+    from rag_eval_framework import config_sha256
+    queries, prov, sha = _official(tmp_path, split="holdout")
+    for kwargs in ({}, {"configs": {"lexical": FROZEN}}, {"frozen_config_sha256": config_sha256(FROZEN)},
+                   {"configs": {"lexical": {**FROZEN, "top_k": 10}}, "frozen_config_sha256": config_sha256(FROZEN)}):
+        with pytest.raises(EvalSetError, match="frozen on VALIDATION"):
+            compare_methods(queries, {"lexical": good}, prov, set_sha256=sha, **kwargs)
+    assert config_sha256({"b": 1, "a": 2}) == config_sha256({"a": 2, "b": 1})
+
+
+# -- Round 16 (agy review of #113) ------------------------------------------------------------------
+
+def _official_rows(tmp_path, rows):
+    path = _write(tmp_path, rows)
+    return load_eval_set(path), load_provenance(path), file_sha256(path)
+
+
+def test_a_cell_below_ten_queries_is_shown_but_never_compared(tmp_path):
+    rows = ([_row(f"c{i}", category="concept", **VALID) for i in range(2)]
+            + [_row(f"p{i}", category="procedure", **VALID) for i in range(30)])
+    queries, prov, sha = _official_rows(tmp_path, rows)
+    dense = lambda q: good(q) if q.category == "procedure" else bad(q)    # noqa: E731
+    lexical = lambda q: good(q) if q.category == "concept" else bad(q)    # noqa: E731
+    d = compare_methods(queries, {"lexical": lexical, "dense": dense}, prov, set_sha256=sha)["decision"]["dense"]
+    assert d["small_cells_not_compared"] == ["concept"] and d["category_losses"] == {}
+    assert d["replaces_baseline"] is True
+
+
+def test_an_improvement_whose_paired_interval_includes_zero_keeps_the_baseline(tmp_path):
+    queries, prov, sha = _official_rows(tmp_path, [_row(f"q{i:02d}", **VALID) for i in range(20)])
+    lexical = lambda q: good(q) if q.id < "q10" else bad(q)                # noqa: E731
+    dense = lambda q: good(q) if q.id < "q12" else bad(q)                  # noqa: E731  (+2 of 20 = +0.10)
+    d = compare_methods(queries, {"lexical": lexical, "dense": dense}, prov, set_sha256=sha)["decision"]["dense"]
+    assert d["improvement"] >= 0.05 and d["ci95"][0] <= 0 and d["replaces_baseline"] is False
+    assert "interval" in d["reason"]
+
+
+def test_several_winners_give_one_deterministic_selection(tmp_path):
+    from rag_eval_framework import config_sha256
+    queries, prov, sha = _official_rows(tmp_path, [_row(f"q{i:02d}", **VALID) for i in range(20)])
+    medium = lambda q: [_chunk("B", "b1"), _chunk("A", "a1")]               # noqa: E731  (rr 0.5)
+    configs = {"lexical": {"m": "lexical"}, "dense": {"m": "dense"}, "hybrid": {"m": "hybrid"}}
+    out = compare_methods(queries, {"lexical": bad, "hybrid": medium, "dense": good}, prov, set_sha256=sha,
+                          configs=configs)
+    assert sorted(n for n, d in out["decision"].items() if d["replaces_baseline"]) == ["dense", "hybrid"]
+    assert out["selected"] == "dense" and out["selected_config_sha256"] == config_sha256(configs["dense"])
+
+
+def test_an_out_of_scope_set_never_chooses_a_retrieval_method(tmp_path):
+    rows = [_row(f"o{i}", category="out_of_scope", negative=True, expected=[], **VALID) for i in range(3)]
+    queries, prov, sha = _official_rows(tmp_path, rows)
+    with pytest.raises(EvalSetError, match="out-of-scope"):
+        compare_methods(queries, {"lexical": bad, "dense": good}, prov, set_sha256=sha)

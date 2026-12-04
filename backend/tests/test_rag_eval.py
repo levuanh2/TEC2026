@@ -258,3 +258,79 @@ def test_ndcg_assignment_is_optimal_not_greedy():
     o2 = judge(EvalQuery("n3b", "dev", "n3b", "concept", "explain", "q", False, (sub,), (A,)),
                [_chunk("A > A.1"), _chunk("Z")], 1.0)
     assert ndcg_at(o2, 2) == pytest.approx(2 / (2 + 1 / math.log2(3)))
+
+
+def test_validation_is_a_split_of_its_own_and_cannot_share_a_group_with_dev(tmp_path):
+    queries = load_eval_set(_write(tmp_path, [_q("a", split="validation"), _q("b", split="validation")]))
+    assert {q.split for q in queries} == {"validation"}
+    with pytest.raises(EvalSetError):
+        load_eval_set(_write(tmp_path, [_q("a", group="g"), _q("b", group="g", split="validation")]))
+    with pytest.raises(EvalSetError):
+        load_eval_set(_write(tmp_path, [_q("a", split="valid")]))
+
+
+def test_the_same_question_cannot_appear_twice_under_another_id_or_group(tmp_path):
+    """Round 16 D: question leakage (case, whitespace and Unicode form ignored), across or within splits."""
+    dup = _q("b", group="g2", split="holdout")
+    dup["question"] = "  Q   A "                                     # _q("a") asks "q a"
+    with pytest.raises(EvalSetError, match="duplicates"):
+        load_eval_set(_write(tmp_path, [_q("a"), dup]))
+
+
+def test_unjudged_passages_are_reported_and_condensed_precision_drops_them(tmp_path):
+    row = _q("a")
+    row["judged_irrelevant"] = [{"source_id": "s", "document_id": "x"}]
+    query = load_eval_set(_write(tmp_path, [row]))[0]
+    ranked = [_chunk("A", chunk="c1"), _chunk(doc="x", chunk="c2"), _chunk(doc="never-judged", chunk="c3")]
+    outcome = judge(query, ranked, 1.0)
+    assert outcome.unjudged_ranks == (3,)
+    from rag_eval import condensed_precision_at, unjudged_at
+    assert unjudged_at(outcome, 3) == pytest.approx(1 / 3)
+    assert condensed_precision_at(outcome, 3) == pytest.approx(1 / 3)  # judged list (c1, c2): 1 relevant / k
+    assert condensed_precision_at(outcome, 1) == 1.0
+    report = score([query], [outcome])
+    assert report["unjudged@3"] == pytest.approx(1 / 3) and "condensed_precision@5" in report
+
+
+def test_the_runner_refuses_a_holdout_run_without_the_frozen_configuration(tmp_path):
+    """Round 16 D: no threshold / top-k tuning on HOLDOUT by re-running the runner with other options."""
+    from rag_eval_framework import config_sha256
+    from scripts.eval_retrieval import evaluate, run_config
+    path = _write(tmp_path, [_q("a", split="holdout")])
+    for frozen in (None, config_sha256(run_config(0.0, 8))):
+        with pytest.raises(EvalSetError, match="frozen-config-sha256"):
+            evaluate(reader=None, season_id="s", set_path=path, min_fused_score=0.2, top_k=10,
+                     frozen_config_sha256=frozen)
+
+
+def test_split_files_are_checked_against_each_other(tmp_path):
+    from rag_eval import check_disjoint_splits
+    dev = load_eval_set(_write(tmp_path, [_q("a", group="g1")]))
+    (tmp_path / "h").mkdir()
+    same_group = load_eval_set(_write(tmp_path / "h", [_q("b", group=" G1 ", split="holdout")]))
+    with pytest.raises(EvalSetError, match="group"):
+        check_disjoint_splits(dev, same_group)
+    (tmp_path / "v").mkdir()
+    same_question = _q("c", group="g3", split="validation")
+    same_question["question"] = "Q A"
+    with pytest.raises(EvalSetError, match="question"):
+        check_disjoint_splits(dev, load_eval_set(_write(tmp_path / "v", [same_question])))
+    (tmp_path / "ok").mkdir()
+    check_disjoint_splits(dev, load_eval_set(_write(tmp_path / "ok", [_q("d", group="g4", split="holdout")])))
+
+
+def test_ids_and_groups_are_compared_normalised_and_negatives_carry_no_label(tmp_path):
+    with pytest.raises(EvalSetError, match="two splits"):
+        load_eval_set(_write(tmp_path, [_q("a", group="G1"), _q("b", group=" g1 ", split="holdout")]))
+    with pytest.raises(EvalSetError, match="duplicate id"):
+        load_eval_set(_write(tmp_path, [_q("A1"), _q(" a1 ")]))
+    neg = _q("n", negative=True)
+    neg["acceptable"] = [{"source_id": "s", "document_id": "d"}]
+    with pytest.raises(EvalSetError, match="negative"):
+        load_eval_set(_write(tmp_path, [neg]))
+
+
+def test_out_of_scope_category_collapses_repeated_separators():
+    from rag_eval import is_out_of_scope
+    assert all(is_out_of_scope(c) for c in ("out  of  scope", "OUT__OF--SCOPE", " out-of scope "))
+    assert not is_out_of_scope("out of scopes")

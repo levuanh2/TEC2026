@@ -28,12 +28,24 @@ from infrastructure.config import load_settings  # noqa: E402
 from infrastructure.read_repo import SupabaseReadRepository  # noqa: E402
 from rag_application import RagEvidenceService, RetrievalSettings  # noqa: E402
 from rag_eval import METRIC_KS, EvalSetError, cap_to_top_k, judge, load_eval_set, score  # noqa: E402
-from rag_eval_framework import file_sha256, label_status, load_provenance  # noqa: E402
+from rag_eval_framework import config_sha256, file_sha256, label_status, load_provenance  # noqa: E402
 from recommendation.rag import RagIntent  # noqa: E402
 
 
-def evaluate(*, reader, season_id: str, set_path: Path, min_fused_score: float, top_k: int) -> dict:
+def run_config(min_fused_score: float, top_k: int) -> dict:
+    return {"method": "lexical", "rpc": "match_knowledge_chunks_lexical", "min_fused_score": min_fused_score,
+            "top_k": top_k}
+
+
+def evaluate(*, reader, season_id: str, set_path: Path, min_fused_score: float, top_k: int,
+             frozen_config_sha256: str | None = None) -> dict:
     queries = load_eval_set(set_path)
+    frozen = config_sha256(run_config(min_fused_score, top_k))
+    # protocol V2: HOLDOUT runs only the configuration frozen on VALIDATION, named by its hash BEFORE the run (no
+    # threshold or top-k can be tuned on holdout by re-running it)
+    if {q.split for q in queries} & {"holdout"} and frozen_config_sha256 != frozen:
+        raise EvalSetError("a HOLDOUT run needs --frozen-config-sha256 equal to the hash of this exact configuration"
+                           f" ({frozen}), recorded when it was frozen on VALIDATION")
     service = RagEvidenceService(RetrievalSettings(min_fused_score=min_fused_score))
     outcomes = []
     for query in queries:
@@ -50,9 +62,8 @@ def evaluate(*, reader, season_id: str, set_path: Path, min_fused_score: float, 
     # every score names the exact label file (ROUND11 §D4 step 6); official only if fully expert-validated
     set_sha256 = file_sha256(set_path)
     report["label_status"] = label_status(queries, load_provenance(set_path), set_sha256)
-    report["config"] = {"method": "lexical", "rpc": "match_knowledge_chunks_lexical",
-                        "min_fused_score": min_fused_score, "top_k": top_k, "set": set_path.name,
-                        "set_sha256": set_sha256}
+    report["config"] = {**run_config(min_fused_score, top_k), "set": set_path.name, "set_sha256": set_sha256,
+                        "config_sha256": frozen}
     report["per_query"] = [o.__dict__ for o in outcomes]
     return report
 
@@ -65,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     # The @10 metrics need at least max(METRIC_KS) chunks (rag_eval.py); fewer would cap precision@10 silently.
     parser.add_argument("--top-k", type=int, default=max(METRIC_KS))
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--frozen-config-sha256", help="required for a HOLDOUT set (protocol V2)")
     return parser
 
 
@@ -77,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         reader = SupabaseReadRepository(load_settings(), token)
         report = evaluate(reader=reader, season_id=args.season_id, set_path=args.set,
-                          min_fused_score=args.min_fused_score, top_k=args.top_k)
+                          min_fused_score=args.min_fused_score, top_k=args.top_k,
+                          frozen_config_sha256=args.frozen_config_sha256)
     except (EvalSetError, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
