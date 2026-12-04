@@ -16,8 +16,8 @@ export const DEMO_ACCOUNTS = [
 
 export type DemoAccount = (typeof DEMO_ACCOUNTS)[number]
 
-export function demoAccountsEnabled(env: Record<string, unknown> = import.meta.env): boolean {
-  return env.VITE_DEMO_ACCOUNTS_ENABLED === 'true'
+export function demoAccountsEnabled(flag: unknown = import.meta.env.VITE_DEMO_ACCOUNTS_ENABLED): boolean {
+  return flag === 'true'
 }
 
 export function DemoAccountPicker({ selected, onPick }: { selected: DemoAccount['id'] | null; onPick: (account: DemoAccount) => void }) {

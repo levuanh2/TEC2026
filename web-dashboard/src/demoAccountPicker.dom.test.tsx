@@ -41,7 +41,8 @@ describe('demo account picker on the login screen', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Đăng nhập' })
     expect(screen.queryByTestId('demo-accounts')).toBeNull()
-    expect(demoAccountsEnabled({})).toBe(false)
+    expect(demoAccountsEnabled('false')).toBe(false)
+    expect(demoAccountsEnabled('true')).toBe(true)
   })
 
   it('fills the farmer email, clears and focuses the password, and signs in with what the user typed', async () => {
