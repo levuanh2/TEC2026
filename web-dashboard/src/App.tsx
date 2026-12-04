@@ -14,7 +14,7 @@ import { buildNav } from './nav'
 import { go, Link, LoadingSkeleton, Notice, setLinkIntentHandler } from './ui'
 import { prefetchRoute, retryFailedChunks } from './routeChunks'
 import { ChunkErrorBoundary } from './chunkRecovery'
-import { AiQuestionsCapability } from './features/aiQuestionsVisibility'
+import { AiQuestionsCapability, AiRuleRecommendationsCapability } from './features/aiQuestionsVisibility'
 import { prefetchRouteData } from './query/prefetch'
 import type { SeasonTab } from './pages/season'
 import { OperationsOverview, SeasonsWorkspace } from './pages/operations'
@@ -330,7 +330,7 @@ function verifiedScope(userId: string, v: CurrentUser): string {
   // losing a farm this account could only read must drop its cached rows too.
   // The Q&A capability (V-1b) is part of the scope: gaining or losing it drops every cache and
   // remounts the business tree, so a panel (and its last answer) never outlives it.
-  return JSON.stringify([userId, v.role, v.organizationId, [...(v.writableFarmIds ?? [])].sort(), v.access ?? [], v.mustChangePassword === true, v.aiQaAvailable === true])
+  return JSON.stringify([userId, v.role, v.organizationId, [...(v.writableFarmIds ?? [])].sort(), v.access ?? [], v.mustChangePassword === true, v.aiQaAvailable === true, v.aiQaRuleRecommendations === true])
 }
 
 /** /v1/me answered for an account other than the session's (the shared token
@@ -738,15 +738,19 @@ function AppRoot() {
   // Q&A panel visibility (V-1b): only what /v1/me said for THIS verified session. An unverified
   // or mock session, a failed /v1/me, or a backend without the field gives false.
   const aiQuestionsCapability = verified && viewer.aiQaAvailable === true
+  // Round 18: "Gợi ý hành động" (stored rule recommendations) only for accounts the server lists.
+  const aiRuleCapability = aiQuestionsCapability && viewer.aiQaRuleRecommendations === true
 
   if ((usingMockData && path.startsWith('/farmer')) || (!usingMockData && viewer.role === 'farmer')) {
     return (
       <AiQuestionsCapability.Provider value={aiQuestionsCapability}>
-        <ChunkErrorBoundary key={scopeEpoch} fullPage resetKey={path} onRetry={retryFailedChunks}>
-          <Suspense fallback={<main className="login">Đang tải…</main>}>
-            <FarmerExperience session={session} viewer={viewer} path={path.startsWith('/farmer') ? path : '/farmer'} />
-          </Suspense>
-        </ChunkErrorBoundary>
+        <AiRuleRecommendationsCapability.Provider value={aiRuleCapability}>
+          <ChunkErrorBoundary key={scopeEpoch} fullPage resetKey={path} onRetry={retryFailedChunks}>
+            <Suspense fallback={<main className="login">Đang tải…</main>}>
+              <FarmerExperience session={session} viewer={viewer} path={path.startsWith('/farmer') ? path : '/farmer'} />
+            </Suspense>
+          </ChunkErrorBoundary>
+        </AiRuleRecommendationsCapability.Provider>
       </AiQuestionsCapability.Provider>
     )
   }

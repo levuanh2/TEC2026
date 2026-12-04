@@ -16,6 +16,10 @@ export function aiQuestionsBuildEnabled(): boolean {
  *  stays hidden. */
 export const AiQuestionsCapability = createContext<boolean>(false)
 
+/** Round 18: `ai_qa_rule_recommendations` from /v1/me for the CURRENT verified session (farmer shell only).
+ *  Default false: "Gợi ý hành động" is offered only to the accounts the server lists. */
+export const AiRuleRecommendationsCapability = createContext<boolean>(false)
+
 /** The one rule: build flag on AND the server said true for this session. Anything else hides. */
 export function aiQuestionsVisible(buildEnabled: boolean, capability: unknown): boolean {
   return buildEnabled === true && capability === true

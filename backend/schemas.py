@@ -76,6 +76,10 @@ class MeResponse(BaseModel):
     # pending. The web shows the Q&A panel only then. Visibility, not authorization: every
     # question is still checked by the server. Never describes any other account.
     ai_qa_available: bool = False
+    # Round 18: true only when `ai_qa_available` is true AND this account is listed in
+    # `RAG_QA_RULE_RECOMMENDATIONS_USER_IDS` (model-free stored rule recommendations). The web
+    # offers "Gợi ý hành động" only then. Visibility, not authorization.
+    ai_qa_rule_recommendations: bool = False
 
 
 class PasswordChangeRequest(BaseModel):

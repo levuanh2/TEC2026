@@ -29,7 +29,8 @@ from .contracts import AnswerGenerator
 from .errors import GenerationUnavailable
 from .intents import GenerationCapability, RagIntent
 from .models import EvidenceChunk, FactKind, GroundedFact
-from .question_scope import TOPICS, question_topics
+from .question_scope import TOPICS, fold, question_topics
+from .reference import FIRST_YEAR_ID, LAST_YEAR_ID, PREFIX as REFERENCE_PREFIX, asked_years, year_fact_id
 
 #: How many retrieved chunks an informational answer cites (the panel lists them).
 MAX_CITED_CHUNKS = 3
@@ -46,6 +47,26 @@ ANSWER_OUT_OF_SCOPE = ("Câu hỏi này nằm ngoài phạm vi số liệu đã 
 ANSWER_UNCLEAR_TOPIC = ("Chưa xác định được câu hỏi hỏi về số liệu cụ thể nào; dưới đây là tóm tắt số liệu "
                         "đã ghi nhận của vụ. Có thể hỏi cụ thể về phát thải, sản lượng, nước tưới, phân bón, "
                         "chi phí hoặc trạng thái.")
+
+LIMITATION_NATIONAL = (
+    "Số liệu quốc gia lấy từ FAOSTAT của Tổ chức Lương thực và Nông nghiệp Liên Hợp Quốc (FAO), là giá trị "
+    "ước tính theo phương pháp mặc định của FAO; đây không phải số liệu của vụ hay của hộ nào."
+)
+ANSWER_NATIONAL_UNAVAILABLE = "Hệ thống chưa nạp bộ số liệu thống kê quốc gia nên chưa trả lời được câu hỏi này."
+#: Words that tie a national question back to the caller's own season ("so với vụ này").
+_SEASON_MARKERS = ("vu nay", "vu cua", "vu lua cua", "ruong", "thua", "cua toi", "nha toi", "cua minh",
+                   "cua ho", "cua nha")
+#: Carbon Engine breakdown source -> what it is, in words (prose may hold no digit, so no CH4/N2O).
+_BREAKDOWN_LABELS = {
+    ("ch4_rice_cultivation", "ch4"): "khí mê-tan từ ruộng lúa ngập nước",
+    ("n2o_fertilizer_direct", "n2o"): "khí nitơ ôxít từ phân đạm bón cho ruộng",
+    ("straw_burning", "ch4"): "khí mê-tan do đốt rơm rạ",
+    ("straw_burning", "n2o"): "khí nitơ ôxít do đốt rơm rạ",
+}
+_METHOD_SENTENCE = (
+    "Carbon Engine tính theo phương pháp mặc định của IPCC cho canh tác lúa: khí mê-tan phụ thuộc chế độ nước, "
+    "số ngày canh tác và cách xử lý rơm rạ; khí nitơ ôxít phụ thuộc lượng đạm bón."
+)
 
 _COMPLETENESS_LABELS = {
     "water": "lượng nước tưới",
@@ -66,6 +87,7 @@ class _Answer:
         self.fact_refs: list[str] = []
         self.limitations: list[str] = [LIMITATION_SYSTEM_COMPOSED]
         self.topics: frozenset[str] = frozenset()
+        self.question: str = ""
 
     def fact(self, fact_id: str) -> GroundedFact | None:
         return self._facts.get(fact_id)
@@ -107,7 +129,13 @@ _SEASON_STATUS_TEXT = {
 def _explain(answer: _Answer) -> None:
     """Only the topics the question asks about (all of them for "how is this season doing?");
     a topic with no recorded value is said to be missing, never skipped silently."""
-    topics = answer.topics or frozenset(TOPICS)
+    asked = answer.topics - {"national"}
+    if "national" in answer.topics:
+        _national(answer)
+        folded = fold(answer.question)
+        if not asked or not any(marker in folded for marker in _SEASON_MARKERS):
+            return  # a national question is not answered with this season's numbers
+    topics = asked or frozenset(TOPICS) - {"national"}
     if "status" in topics and answer.has_value("current.season.status"):
         status = answer.fact("current.season.status").value  # type: ignore[union-attr]
         answer.say(_SEASON_STATUS_TEXT.get(str(status), f"Trạng thái ghi nhận của vụ: {_p('current.season.status')}."),
@@ -126,12 +154,14 @@ def _explain(answer: _Answer) -> None:
                        "current.carbon.total_co2e_kg")
         else:
             answer.limitations.append(LIMITATION_NO_CARBON)
-            if answer.topics:
+            if asked:
                 answer.say("Vụ chưa có kết quả tính phát thải đã lưu.")
         if "carbon" in topics and answer.has_value("current.metrics.co2e_per_kg"):
             answer.say(f"Cường độ phát thải trên sản lượng: {_p('current.metrics.co2e_per_kg')}.",
                        "current.metrics.co2e_per_kg")
-    if "mrv" in answer.topics:
+        if "carbon" in asked and answer.has_value("current.carbon.total_co2e_kg"):
+            _carbon_breakdown(answer)
+    if "mrv" in asked:
         carbon = answer.fact("current.carbon.total_co2e_kg")
         if carbon is not None and carbon.provenance.get("mrv_compliant") is True:
             answer.say("Kết quả phát thải đã lưu được hệ thống đánh dấu đạt yêu cầu MRV.", carbon.fact_id)
@@ -144,13 +174,13 @@ def _explain(answer: _Answer) -> None:
             answer.say(f"Sản lượng đã ghi nhận: {_p('current.metrics.yield_kg')}.", "current.metrics.yield_kg")
         elif answer.fact("current.metrics.yield_kg") is not None:
             answer.say("Vụ chưa ghi nhận sản lượng thu hoạch.", "current.metrics.yield_kg")
-    if "fertilizer" in topics and answer.topics:
+    if "fertilizer" in topics and asked:
         if answer.has_value("current.metrics.fertilizer_kg"):
             answer.say(f"Lượng phân bón đã ghi nhận: {_p('current.metrics.fertilizer_kg')}.",
                        "current.metrics.fertilizer_kg")
         elif answer.fact("current.metrics.fertilizer_kg") is not None:
             answer.say("Vụ chưa có đủ số liệu phân bón đã ghi nhận.", "current.metrics.fertilizer_kg")
-    if "cost" in topics and answer.topics:
+    if "cost" in topics and asked:
         if answer.has_value("current.metrics.cost_per_kg"):
             answer.say(f"Chi phí trên sản lượng đã ghi nhận: {_p('current.metrics.cost_per_kg')}.",
                        "current.metrics.cost_per_kg")
@@ -158,6 +188,50 @@ def _explain(answer: _Answer) -> None:
             answer.say("Vụ chưa có đủ số liệu chi phí để tính chi phí trên sản lượng.", "current.metrics.cost_per_kg")
     if not answer.sentences:
         answer.say("Vụ này chưa có dữ liệu đã ghi nhận đủ để mô tả.")
+
+
+def _carbon_breakdown(answer: _Answer) -> None:
+    """Explain the stored total: one sentence per Carbon Engine breakdown line, then the method."""
+    for fact in answer.facts_of(FactKind.CARBON_BREAKDOWN):
+        source = str(fact.provenance.get("source") or "")
+        label = (_BREAKDOWN_LABELS.get((source, str(fact.provenance.get("gas") or "")))
+                 or ("nhiên liệu dùng cho máy móc" if source.startswith("fuel_") else None))
+        if label and fact.value is not None:
+            answer.say(f"Trong đó, {label}: {_p(fact.fact_id)}.", fact.fact_id)
+    answer.say(_METHOD_SENTENCE)
+
+
+def _national(answer: _Answer) -> None:
+    """FAOSTAT national rice figures for the years asked (or the latest year). A year outside the
+    data is said to be unavailable: never a guess, an interpolation or a projection."""
+    if answer.fact(LAST_YEAR_ID) is None:
+        answer.say(ANSWER_NATIONAL_UNAVAILABLE)
+        return
+    asked = asked_years(answer.question)
+    years = [y for y in asked if answer.fact(year_fact_id(y, "year")) is not None]
+    if len(years) < len(asked):
+        answer.say(f"Bộ số liệu FAOSTAT của hệ thống chỉ có từ năm {_p(FIRST_YEAR_ID)} đến năm {_p(LAST_YEAR_ID)}; "
+                   "năm được hỏi nằm ngoài khoảng này nên hệ thống không đưa ra số ước đoán hay dự báo.",
+                   FIRST_YEAR_ID, LAST_YEAR_ID)
+    if not asked:
+        years = sorted(int(f.fact_id.split(".")[2]) for f in answer.facts_of(FactKind.REFERENCE_STATISTIC)
+                       if f.fact_id.startswith(REFERENCE_PREFIX + ".") and f.fact_id.endswith(".year")
+                       and f.fact_id.split(".")[2].isdigit())[-1:]
+    for year in years:
+        year_id, ch4_id = year_fact_id(year, "year"), year_fact_id(year, "ch4_kt")
+        area_id, per_ha_id = year_fact_id(year, "harvested_area_ha"), year_fact_id(year, "ch4_kg_per_ha")
+        answer.say(f"Theo FAOSTAT, phát thải khí mê-tan từ canh tác lúa của Việt Nam năm {_p(year_id)} là "
+                   f"{_p(ch4_id)}.", year_id, ch4_id)
+        if answer.has_value(area_id) and answer.has_value(per_ha_id):
+            answer.say(f"Diện tích lúa thu hoạch cùng năm là {_p(area_id)}, tương đương khoảng {_p(per_ha_id)} "
+                       "(hệ thống chia hai số đã công bố của cùng năm).", area_id, per_ha_id)
+        else:
+            answer.say("Bộ số liệu FAOSTAT này không có diện tích lúa thu hoạch của năm đó, nên hệ thống không "
+                       "tính phát thải trên mỗi héc-ta và không tự điền số thiếu.", area_id)
+    if not asked:
+        answer.say(f"Đây là năm mới nhất trong bộ số liệu; có thể hỏi một năm cụ thể từ {_p(FIRST_YEAR_ID)} "
+                   f"đến {_p(LAST_YEAR_ID)}.", FIRST_YEAR_ID, LAST_YEAR_ID)
+    answer.limitations.append(LIMITATION_NATIONAL)
 
 
 def _data_gap(answer: _Answer) -> None:
@@ -237,6 +311,7 @@ class TrustedInformationalComposer:
                     "limitations": [LIMITATION_SYSTEM_COMPOSED]}
         answer = _Answer(request.facts)
         answer.topics = topics
+        answer.question = request.question
         if request.intent is RagIntent.EXPLAIN and not topics and not generic:
             # In scope but no recognised topic: never a silent generic answer -- say so first,
             # then summarize (a false refusal of "Vụ này ổn không?" helps nobody).

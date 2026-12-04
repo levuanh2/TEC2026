@@ -6129,6 +6129,11 @@
             "type": "boolean",
             "title": "Ai Qa Available",
             "default": false
+          },
+          "ai_qa_rule_recommendations": {
+            "type": "boolean",
+            "title": "Ai Qa Rule Recommendations",
+            "default": false
           }
         },
         "type": "object",
