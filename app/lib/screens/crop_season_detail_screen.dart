@@ -5,9 +5,11 @@ import '../design/design.dart';
 import '../models/activity.dart';
 import '../models/activity_field_spec.dart';
 import '../models/crop_season.dart';
+import '../services/me_service.dart';
 import '../shell/routes.dart';
 import 'activity_detail_screen.dart';
 import 'activity_form_screen.dart';
+import 'season_question_screen.dart';
 
 /// Chi tiết một vụ: hàng đợi đồng bộ, nút ghi hoạt động, danh sách đã ghi, và
 /// (nếu vụ đã đồng bộ) nút xem CO₂e.
@@ -31,12 +33,17 @@ class _CropSeasonDetailScreenState extends State<CropSeasonDetailScreen> {
   bool _syncing = false;
   String? _syncMessage;
 
+  /// `/v1/me` of the session that opened this screen, only when the Q&A build
+  /// switch is on and the season is synced. Null (offline, error) = no entry.
+  MeProfile? _qaMe;
+
   AppServices get _s => widget.services;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadQaCapability();
   }
 
   Future<void> _load() async {
@@ -49,6 +56,23 @@ class _CropSeasonDetailScreenState extends State<CropSeasonDetailScreen> {
       _pendingCount = pending;
       _loading = false;
     });
+  }
+
+  Future<void> _loadQaCapability() async {
+    if (!kSeasonQuestionsBuildEnabled || widget.season.serverId == null) return;
+    try {
+      final me = await _s.me.fetch();
+      if (mounted) setState(() => _qaMe = me);
+    } catch (_) {
+      // Fails closed: no verified capability, no entry point.
+    }
+  }
+
+  /// The verified profile, only while it still belongs to the signed-in account.
+  MeProfile? get _qaProfile {
+    final me = _qaMe;
+    if (me == null || me.userId != _s.auth.currentUserId) return null;
+    return me;
   }
 
   Future<void> _sync() async {
@@ -202,6 +226,26 @@ class _CropSeasonDetailScreenState extends State<CropSeasonDetailScreen> {
                     cropSeasonClientId: widget.season.clientId,
                   ),
                 ),
+                if (widget.season.serverId != null &&
+                    seasonQuestionsAvailable(
+                        buildEnabled: kSeasonQuestionsBuildEnabled,
+                        me: _qaProfile)) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  SecondaryButton(
+                    key: const Key('season-questions-entry'),
+                    label: 'Hỏi đáp về vụ mùa',
+                    icon: Icons.forum_outlined,
+                    expanded: true,
+                    onPressed: () => AppRoutes.openSeasonQuestions(
+                      context,
+                      _s,
+                      season: widget.season,
+                      allowAction: seasonRuleRecommendationsAvailable(
+                          buildEnabled: kSeasonQuestionsBuildEnabled,
+                          me: _qaProfile),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: AppSpacing.lg),
                 Text('Đã ghi nhận', style: text.titleMedium),
                 const SizedBox(height: AppSpacing.xs),

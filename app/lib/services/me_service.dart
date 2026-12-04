@@ -12,6 +12,8 @@ class MeProfile {
     this.farmMembershipCount = 0,
     this.orgMembershipCount = 0,
     this.writableFarmIds = const {},
+    this.aiQaAvailable = false,
+    this.aiQaRuleRecommendations = false,
   });
 
   final String userId;
@@ -33,6 +35,14 @@ class MeProfile {
   /// nguồn Farmer Web dùng (`web-dashboard/src/api/me.ts`). Chỉ để ẩn/hiện nút;
   /// quyền thật vẫn do RLS / backend quyết định.
   final Set<String> writableFarmIds;
+
+  /// `ai_qa_available`: the server lets THIS account ask season questions
+  /// (Q&A switch on, account in the cohort). Fails closed: absent = false.
+  final bool aiQaAvailable;
+
+  /// `ai_qa_rule_recommendations`: stored rule recommendations are on for this
+  /// account (only meaningful with [aiQaAvailable]).
+  final bool aiQaRuleRecommendations;
 
   bool get isFarmer => roles.contains('farmer');
 
@@ -65,6 +75,9 @@ class MeService {
       },
       orgMembershipCount:
           (json['organization_memberships'] as List?)?.length ?? 0,
+      aiQaAvailable: json['ai_qa_available'] == true,
+      aiQaRuleRecommendations: json['ai_qa_available'] == true &&
+          json['ai_qa_rule_recommendations'] == true,
     );
   }
 }
