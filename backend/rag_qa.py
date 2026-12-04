@@ -47,6 +47,7 @@ from infrastructure.llm_quota import QuotaGate, QuotaRefused
 from infrastructure import pg_pool, profiling, question_rate_limit, request_deadline
 from infrastructure.read_repo import ReadNotFoundError
 from rag_citation_events import CitationSink, RecordingRetriever, build_event, record_safely
+from rag_answer_integrity import AdmittedEvidenceRetriever, answer_time_evidence_gate, explain_unadmitted_evidence
 from rag_application import CallerSeasonScopeResolver, LexicalKnowledgeRetriever, RetrievalSettings, WriteGate
 from recommendation.rag import (
     CarbonScenarioWhatIf,
@@ -577,7 +578,11 @@ class RagQuestionService:
                 llm = GuardedLlmClient(llm, self._quota, user_id=verified_user_id or str(reader.user_id()),
                                        purpose="action")
             action = LlmActionGenerator(llm, meter) if llm is not None else None
-            recorder = RecordingRetriever(LexicalKnowledgeRetriever(reader, self._retrieval))
+            # M7 E5.1 gate 1: the model context only ever holds chunks admissible NOW under the current integrity
+            # pin (checked under the caller's JWT). The recorder sits outside it: M6.1 records what was admitted.
+            admission = AdmittedEvidenceRetriever(LexicalKnowledgeRetriever(reader, self._retrieval), reader,
+                                                  demo=self._retrieval.include_demo)
+            recorder = RecordingRetriever(admission)
             orchestrator = RagOrchestrator(
                 retriever=recorder,
                 generator=CapabilityRoutedGenerator(action=action),
@@ -589,11 +594,23 @@ class RagQuestionService:
                 facts=facts,
             )
             assert_recommendations_follow_rules(result)
+            result = explain_unadmitted_evidence(result, admission.admission,
+                                                 awaiting=_awaiting_recheck(reader, crop_season_id, result))
+            # M7 E5: the LAST step before the response body is built. The cited evidence is re-validated under the
+            # caller's JWT; any failing citation discards the whole model answer (a failing recheck raises).
+            result, refused = answer_time_evidence_gate(reader, crop_season_id=crop_season_id, result=result,
+                                                        retrieved=recorder.chunks or (),
+                                                        demo=self._retrieval.include_demo)
             status = result.status
             if result.policy_rejection is not None:
                 error_code = f"policy:{result.policy_rejection}"
-            # A policy-rejected answer is trusted copy even though the provider was called (and paid).
-            body = to_response(result, meter, composed=meter.calls == 0 or result.policy_rejection is not None)
+            elif refused:
+                error_code = "evidence:" + ",".join(sorted({reason for _, reason in refused}))
+            elif admission.admission is not None and admission.admission.excluded:
+                error_code = "admission:" + ",".join(sorted({r for _, r in admission.admission.excluded}))
+            # A policy-rejected or evidence-refused answer is trusted copy even though the provider was called.
+            body = to_response(result, meter, composed=meter.calls == 0 or result.policy_rejection is not None
+                               or bool(refused))
             record_safely(self._citations, lambda: build_event(
                 request_id=_event_id(request_id), crop_season_id=crop_season_id, recorder=recorder, result=result,
                 response_emitted=True, retrieval_mode="demo" if self._retrieval.include_demo else "production"))
@@ -688,6 +705,21 @@ def _log_stages(request_id: str | None, timed_out: bool, deadline_s: float, left
         phases.get("pg budget wait", 0.0), len(acquire), max(acquire, default=0.0), len(pg_exec), sum(pg_exec),
         phases.get("pg release", 0.0), len(http), sum(http), max(http, default=0.0), f.get("queue_ms_max", 0.0),
         f.get("worker_ms_max", 0.0), f.get("wait_ms", 0.0), f.get("shutdown_ms", 0.0), int(f.get("pending", 0)))
+
+
+def _awaiting_recheck(reader: Any, crop_season_id: str, result: Any) -> bool:
+    """M7 E5.2: asked only when nothing usable was retrieved. An explanation signal, never an admission: a reader
+    without it, or a failure, keeps the generic copy (the answer is insufficient_evidence either way)."""
+    if result.status != "insufficient_evidence" or result.insufficient_reason != "no_evidence_retrieved":
+        return False
+    lookup = getattr(reader, "knowledge_evidence_awaiting_recheck", None)
+    if lookup is None:
+        return False
+    try:
+        return lookup(crop_season_id) is True
+    except Exception:  # noqa: BLE001 - explanation only; the refusal itself does not depend on it
+        logger.warning("rag_awaiting_recheck_unavailable crop_season_id=%s", crop_season_id)
+        return False
 
 
 def _event_id(request_id: str | None) -> str:

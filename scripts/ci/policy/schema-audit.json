@@ -63,6 +63,15 @@
    ],
    "security_definer": true
   },
+  "knowledge_cited_evidence_state(uuid,text[],boolean,boolean)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": false
+  },
   "knowledge_countersign_supersession(uuid,text,text,text)": {
    "config": [
     "search_path=\"\""
@@ -89,6 +98,24 @@
     "authenticated"
    ],
    "security_definer": true
+  },
+  "knowledge_dispose_integrity_finding(uuid,text,bigint,text,text,jsonb)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
+  "knowledge_evidence_awaiting_recheck(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": false
   },
   "knowledge_grant_personnel_role(uuid,text,text,uuid,text,text,text,timestamp with time zone)": {
    "config": [
@@ -127,6 +154,15 @@
    "security_definer": true
   },
   "knowledge_review_claims(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
+  "knowledge_review_integrity_report(uuid)": {
    "config": [
     "search_path=\"\""
    ],
@@ -196,6 +232,20 @@
    "execute": [
     "authenticated"
    ],
+   "security_definer": true
+  },
+  "knowledge_verifier.record_verification(text,bytea)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
+  },
+  "knowledge_verifier.verification_input(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
    "security_definer": true
   },
   "match_knowledge_chunks_lexical(uuid,text,integer)": {
@@ -369,6 +419,15 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_admitted_document_pks()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
   "private.knowledge_apply_document_transition(uuid,knowledge_status,knowledge_status,text,uuid)": {
    "config": [
     "search_path=\"\""
@@ -418,6 +477,13 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_chunk_hash_problem(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
   "private.knowledge_chunks_search_fields()": {
    "config": [
     "search_path=\"\""
@@ -432,6 +498,33 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_cited_chunk_hashes(text[])": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
+  "private.knowledge_cited_integrity_status(uuid,text[],boolean)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
+  "private.knowledge_cited_resolved_finding_types(uuid,text[])": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
   "private.knowledge_claim_evidence_guard()": {
    "config": [
     "search_path=\"\""
@@ -439,7 +532,21 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_claim_set_digest(uuid,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
   "private.knowledge_classify_claim_pair(bigint,bigint,numeric)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_corpus_integrity_inventory()": {
    "config": [
     "search_path=\"\""
    ],
@@ -541,6 +648,20 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_ed25519_available()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_ed25519_verify(bytea,bytea,bytea)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
   "private.knowledge_emergency_check(text,text,text)": {
    "config": [
     "search_path=\"\""
@@ -590,6 +711,15 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_generation_admitted_documents(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
+  },
   "private.knowledge_has_real_accounts()": {
    "config": [
     "search_path=\"\""
@@ -605,6 +735,55 @@
    "security_definer": false
   },
   "private.knowledge_in_force(date,date,date,date)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_admission_inventory()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_admission_problem(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_current_report(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_finding_blocking(text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_gate(uuid,uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_report_problem(knowledge_integrity_reports)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_integrity_verification_problem(knowledge_integrity_reports)": {
    "config": [
     "search_path=\"\""
    ],
@@ -647,6 +826,41 @@
    "security_definer": false
   },
   "private.knowledge_personnel_guard()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_pin_generation_frozen()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_pin_generation_log_guard()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_pin_generation_next()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_pin_generation_record()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_pin_no_truncate()": {
    "config": [
     "search_path=\"\""
    ],
@@ -704,6 +918,20 @@
    "execute": [],
    "security_definer": true
   },
+  "private.knowledge_record_integrity_report(uuid,text,text,text,text,jsonb,jsonb,jsonb)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
+  },
+  "private.knowledge_register_verifier_key(text,bytea,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
+  },
   "private.knowledge_registry_admin_actor()": {
    "config": [
     "search_path=\"\""
@@ -739,12 +967,28 @@
    "execute": [],
    "security_definer": false
   },
+  "private.knowledge_revoke_verifier_key(text,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
+  },
   "private.knowledge_same_person(uuid,uuid[])": {
    "config": [
     "search_path=\"\""
    ],
    "execute": [],
    "security_definer": false
+  },
+  "private.knowledge_scope_has_suspended_evidence(uuid)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [
+    "authenticated"
+   ],
+   "security_definer": true
   },
   "private.knowledge_search_text(text)": {
    "config": [
@@ -753,6 +997,27 @@
    "execute": [
     "authenticated"
    ],
+   "security_definer": false
+  },
+  "private.knowledge_set_attestation_mode(text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_set_integrity_code_digest(text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_set_integrity_policy(text,text,text,text)": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
    "security_definer": false
   },
   "private.knowledge_snapshot_sha256(jsonb)": {
@@ -775,6 +1040,13 @@
    ],
    "execute": [],
    "security_definer": false
+  },
+  "private.knowledge_stamp_pin_generation()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": true
   },
   "private.knowledge_status_events_append_only()": {
    "config": [
@@ -826,6 +1098,20 @@
    "security_definer": true
   },
   "private.knowledge_verified_actor()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_verifier_caller()": {
+   "config": [
+    "search_path=\"\""
+   ],
+   "execute": [],
+   "security_definer": false
+  },
+  "private.knowledge_verifier_key_guard()": {
    "config": [
     "search_path=\"\""
    ],
@@ -1577,7 +1863,7 @@
    "roles": [
     "authenticated"
    ],
-   "using": "((NOT ( SELECT private.knowledge_read_blocked() AS knowledge_read_blocked)) AND (EXISTS ( SELECT 1\n   FROM knowledge_documents d\n  WHERE (d.id = knowledge_chunks.document_pk))))",
+   "using": "((NOT ( SELECT private.knowledge_read_blocked() AS knowledge_read_blocked)) AND (EXISTS ( SELECT 1\n   FROM knowledge_documents d\n  WHERE (d.id = knowledge_chunks.document_pk))) AND ((document_pk IN ( SELECT private.knowledge_admitted_document_pks() AS knowledge_admitted_document_pks)) OR (EXISTS ( SELECT 1\n   FROM knowledge_documents d\n  WHERE ((d.id = knowledge_chunks.document_pk) AND (d.approval_assurance = 'demo_unverified'::text))))))",
    "with_check": null
   },
   "knowledge_documents.knowledge_documents_select": {
@@ -2129,6 +2415,26 @@
    "enabled": true,
    "forced": false
   },
+  "knowledge_integrity_dispositions": {
+   "enabled": true,
+   "forced": false
+  },
+  "knowledge_integrity_findings": {
+   "enabled": true,
+   "forced": false
+  },
+  "knowledge_integrity_reports": {
+   "enabled": true,
+   "forced": false
+  },
+  "knowledge_integrity_verifications": {
+   "enabled": true,
+   "forced": false
+  },
+  "knowledge_integrity_verifier_keys": {
+   "enabled": true,
+   "forced": false
+  },
   "knowledge_personnel": {
    "enabled": true,
    "forced": false
@@ -2382,6 +2688,8 @@
   "irrigation_events.set_updated_at_trg": "private.set_updated_at()",
   "knowledge_approval_records.knowledge_approval_records_guard": "private.knowledge_evidence_guard()",
   "knowledge_approval_records.knowledge_approval_records_no_truncate": "private.knowledge_m2_no_truncate()",
+  "knowledge_approval_records.knowledge_approval_records_pin_generation": "private.knowledge_stamp_pin_generation()",
+  "knowledge_approval_records.knowledge_approval_records_pin_generation_frozen": "private.knowledge_pin_generation_frozen()",
   "knowledge_archive_records.knowledge_archive_records_guard": "private.knowledge_evidence_guard()",
   "knowledge_archive_records.knowledge_archive_records_no_truncate": "private.knowledge_m2_no_truncate()",
   "knowledge_chunks.knowledge_chunks_immutable": "private.enforce_knowledge_chunk_immutability()",
@@ -2404,6 +2712,20 @@
   "knowledge_expert_reviews.knowledge_expert_reviews_no_truncate": "private.knowledge_m2_no_truncate()",
   "knowledge_expiry_events.knowledge_expiry_events_guard": "private.knowledge_expiry_events_guard()",
   "knowledge_expiry_events.knowledge_expiry_events_no_truncate": "private.knowledge_m2_no_truncate()",
+  "knowledge_integrity_dispositions.knowledge_integrity_dispositions_guard": "private.knowledge_evidence_guard()",
+  "knowledge_integrity_dispositions.knowledge_integrity_dispositions_no_truncate": "private.knowledge_m2_no_truncate()",
+  "knowledge_integrity_findings.knowledge_integrity_findings_guard": "private.knowledge_evidence_guard()",
+  "knowledge_integrity_findings.knowledge_integrity_findings_no_truncate": "private.knowledge_m2_no_truncate()",
+  "knowledge_integrity_reports.knowledge_integrity_reports_guard": "private.knowledge_evidence_guard()",
+  "knowledge_integrity_reports.knowledge_integrity_reports_no_truncate": "private.knowledge_m2_no_truncate()",
+  "knowledge_integrity_reports.knowledge_integrity_reports_pin_generation": "private.knowledge_stamp_pin_generation()",
+  "knowledge_integrity_reports.knowledge_integrity_reports_pin_generation_frozen": "private.knowledge_pin_generation_frozen()",
+  "knowledge_integrity_verifications.knowledge_integrity_verifications_guard": "private.knowledge_evidence_guard()",
+  "knowledge_integrity_verifications.knowledge_integrity_verifications_no_truncate": "private.knowledge_m2_no_truncate()",
+  "knowledge_integrity_verifications.knowledge_integrity_verifications_pin_generation": "private.knowledge_stamp_pin_generation()",
+  "knowledge_integrity_verifications.knowledge_integrity_verifications_pin_generation_frozen": "private.knowledge_pin_generation_frozen()",
+  "knowledge_integrity_verifier_keys.knowledge_integrity_verifier_keys_guard": "private.knowledge_verifier_key_guard()",
+  "knowledge_integrity_verifier_keys.knowledge_integrity_verifier_keys_no_truncate": "private.knowledge_m2_no_truncate()",
   "knowledge_personnel.knowledge_personnel_guard": "private.knowledge_personnel_guard()",
   "knowledge_personnel.knowledge_personnel_no_truncate": "private.knowledge_m2_no_truncate()",
   "knowledge_personnel_roles.knowledge_personnel_roles_guard": "private.knowledge_personnel_guard()",
@@ -2537,6 +2859,15 @@
   "knowledge_expiry_events_document_key": "CREATE UNIQUE INDEX knowledge_expiry_events_document_key ON public.knowledge_expiry_events USING btree (document_pk)",
   "knowledge_expiry_events_pkey": "CREATE UNIQUE INDEX knowledge_expiry_events_pkey ON public.knowledge_expiry_events USING btree (id)",
   "knowledge_expiry_events_status_event_key": "CREATE UNIQUE INDEX knowledge_expiry_events_status_event_key ON public.knowledge_expiry_events USING btree (status_event_id)",
+  "knowledge_integrity_dispositions_once_uidx": "CREATE UNIQUE INDEX knowledge_integrity_dispositions_once_uidx ON public.knowledge_integrity_dispositions USING btree (review_id, report_id, COALESCE(finding_id, (0)::bigint))",
+  "knowledge_integrity_dispositions_pkey": "CREATE UNIQUE INDEX knowledge_integrity_dispositions_pkey ON public.knowledge_integrity_dispositions USING btree (id)",
+  "knowledge_integrity_findings_key": "CREATE UNIQUE INDEX knowledge_integrity_findings_key ON public.knowledge_integrity_findings USING btree (report_id, finding_key)",
+  "knowledge_integrity_findings_pkey": "CREATE UNIQUE INDEX knowledge_integrity_findings_pkey ON public.knowledge_integrity_findings USING btree (id)",
+  "knowledge_integrity_reports_pkey": "CREATE UNIQUE INDEX knowledge_integrity_reports_pkey ON public.knowledge_integrity_reports USING btree (id)",
+  "knowledge_integrity_reports_report_sha256_key": "CREATE UNIQUE INDEX knowledge_integrity_reports_report_sha256_key ON public.knowledge_integrity_reports USING btree (report_sha256)",
+  "knowledge_integrity_verifications_pkey": "CREATE UNIQUE INDEX knowledge_integrity_verifications_pkey ON public.knowledge_integrity_verifications USING btree (id)",
+  "knowledge_integrity_verifier_keys_pkey": "CREATE UNIQUE INDEX knowledge_integrity_verifier_keys_pkey ON public.knowledge_integrity_verifier_keys USING btree (key_id)",
+  "knowledge_integrity_verifier_keys_public_uidx": "CREATE UNIQUE INDEX knowledge_integrity_verifier_keys_public_uidx ON public.knowledge_integrity_verifier_keys USING btree (public_key)",
   "knowledge_personnel_account_key": "CREATE UNIQUE INDEX knowledge_personnel_account_key ON public.knowledge_personnel USING btree (auth_user_id)",
   "knowledge_personnel_identity_key": "CREATE UNIQUE INDEX knowledge_personnel_identity_key ON public.knowledge_personnel USING btree (private.knowledge_identity_key(identity_reference)) WHERE (status <> 'revoked'::text)",
   "knowledge_personnel_pkey": "CREATE UNIQUE INDEX knowledge_personnel_pkey ON public.knowledge_personnel USING btree (id)",
