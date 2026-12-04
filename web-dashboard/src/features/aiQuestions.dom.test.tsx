@@ -31,7 +31,8 @@ const answer = (over: Partial<QuestionAnswer> = {}): QuestionAnswer => ({
   citations: [{ sourceId: 'src', chunkId: 'c1', documentId: 'doc', documentVersion: 'v1', title: 'Hướng dẫn tưới AWD',
                 section: 'Tưới nước', sourceType: 'guideline', url: 'https://example.invalid/awd', publishedAt: '2025-11-10' }],
   facts: [{ factId: 'current.carbon.total_co2e_kg', kind: 'carbon_total', value: 2900, unit: 'kg CO2e', source: 'carbon_service' }],
-  recommendations: [], storedRecommendations: [], answerSource: 'system_composed', model: null, ...over,
+  recommendations: [], storedRecommendations: [], answerSource: 'system_composed', model: null,
+  answerKind: 'carbon_engine', evidenceRequired: false, ...over,
 })
 
 function deferred<T>() {
@@ -130,6 +131,7 @@ describe('SeasonQuestionPanel', () => {
 
   it('insufficient evidence is shown as such, with no citation invented', async () => {
     ask.resolve(answer({ status: 'insufficient_evidence', answer: 'Chưa có tài liệu đã duyệt đủ để trả lời câu hỏi này.',
+                                   intent: 'evidence', answerKind: 'knowledge', evidenceRequired: true,
                                    citations: [], facts: [], insufficientReason: 'no_evidence_retrieved' }))
     render(<SeasonQuestionPanel seasonId="s1" audience="farmer" />)
     fireEvent.click(screen.getByRole('button', { name: /tưới ngập khô xen kẽ/ }))
@@ -278,7 +280,7 @@ describe('SeasonQuestionPanel', () => {
   })
 
   it('Round 17: model-free recommend lists the stored rule outcomes with reason and Carbon Engine totals', async () => {
-    ask.resolve(answer({ intent: 'recommend', status: 'insufficient_evidence', facts: [], citations: [],
+    ask.resolve(answer({ intent: 'recommend', status: 'generated', facts: [], citations: [],
       answer: 'Dưới đây là các khuyến nghị do hệ thống quy tắc của Carbon Engine tính từ dữ liệu đã ghi nhận của vụ.',
       storedRecommendations: [{ ruleCode: 'awd', type: 'optimization', title: 'Cân nhắc tưới AWD', status: 'generated',
                                 reason: 'Vụ đang tưới ngập liên tục.', co2eBeforeKg: 2900, co2eAfterKg: 2300 }] }))
@@ -289,6 +291,20 @@ describe('SeasonQuestionPanel', () => {
     expect(screen.getByText('Vụ đang tưới ngập liên tục.')).toBeTruthy()
     expect(screen.getByText(/2\.900 → 2\.300 kg CO2e/)).toBeTruthy()
     expect(screen.getByText('Hệ thống soạn — không dùng AI')).toBeTruthy()
+    // Round 21: a Carbon Engine answer never claims that approved documents are missing.
+    expect(screen.queryByText(/Chưa có tài liệu đã duyệt/)).toBeNull()
+    expect(screen.getByText(/Nguồn trả lời: Carbon Engine/)).toBeTruthy()
+    expect(screen.getByText('Câu trả lời lấy từ kết quả của Carbon Engine, không cần trích dẫn tài liệu.')).toBeTruthy()
+  })
+
+  it('Round 21: a journal answer says so; only a document answer says no approved document matched', async () => {
+    ask.resolve(answer({ intent: 'data_gap', citations: [], answerKind: 'season_data', evidenceRequired: false,
+      answer: 'Vụ này còn thiếu ngày thu hoạch.' }))
+    render(<SeasonQuestionPanel seasonId="s1" audience="farmer" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Vụ này còn thiếu dữ liệu gì?' }))
+    expect(await screen.findByText('Câu trả lời lấy từ nhật ký canh tác của vụ, không cần trích dẫn tài liệu.')).toBeTruthy()
+    expect(screen.getByText(/Nguồn trả lời: Dữ liệu nhật ký nông hộ/)).toBeTruthy()
+    expect(screen.queryByText(/Chưa có tài liệu đã duyệt/)).toBeNull()
   })
 
   it('Round 17: the action suggestion is never offered to a manager or a READ-only farmer', () => {
@@ -310,7 +326,7 @@ describe('SeasonQuestionPanel', () => {
 
   it('Round 17: a FAOSTAT answer names its statistical source, apart from documents', async () => {
     vi.stubEnv('VITE_AI_QA_REFERENCE_STATISTICS_ENABLED', 'true')
-    ask.resolve(answer({ citations: [],
+    ask.resolve(answer({ citations: [], answerKind: 'reference_statistics',
       answer: 'Theo FAOSTAT, phát thải khí mê-tan từ canh tác lúa của Việt Nam năm 2019 là 1.315,193 kt CH4.',
       facts: [{ factId: 'reference.faostat_vn_rice.2019.ch4_kt', kind: 'reference_statistic', value: 1315.193,
                 unit: 'kt CH4', source: 'faostat',
@@ -320,7 +336,8 @@ describe('SeasonQuestionPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?' }))
     expect(await screen.findByText('Nguồn số liệu thống kê')).toBeTruthy()
     expect(screen.getByText('FAOSTAT (FAO) · Rice cultivation, Viet Nam · FAO TIER 1 · giá trị ước tính')).toBeTruthy()
-    expect(screen.getByText('Chưa có tài liệu đã duyệt nào khớp với câu hỏi này.')).toBeTruthy()
+    expect(screen.getByText('Câu trả lời lấy từ số liệu thống kê công khai, không cần trích dẫn tài liệu.')).toBeTruthy()
+    expect(screen.queryByText(/Chưa có tài liệu đã duyệt/)).toBeNull()
   })
 
   it('unmount (sign-out / identity change remounts the tree) aborts and drops the answer', async () => {

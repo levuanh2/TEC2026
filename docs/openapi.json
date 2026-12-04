@@ -7735,6 +7735,28 @@
           },
           "provenance": {
             "$ref": "#/components/schemas/RagAnswerProvenanceResponse"
+          },
+          "answer_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "season_data",
+                  "carbon_engine",
+                  "knowledge",
+                  "reference_statistics"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Kind"
+          },
+          "evidence_required": {
+            "type": "boolean",
+            "title": "Evidence Required",
+            "default": false
           }
         },
         "type": "object",

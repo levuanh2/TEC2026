@@ -330,6 +330,84 @@ void main() {
       expect(find.textContaining('Gợi ý hành động'), findsNothing);
     });
 
+    testWidgets(
+        'Round 21: a rule recommendation never shows "no approved document"',
+        (tester) async {
+      final asker = _FakeAsker();
+      await tester.pumpWidget(_host(SeasonQuestionScreen(
+          asker: asker,
+          cropSeasonId: _season,
+          seasonLabel: 'DX',
+          allowAction: true)));
+      await tester.ensureVisible(_chip(kSeasonActionSuggestion.$1));
+      await tester.tap(_chip(kSeasonActionSuggestion.$1));
+      await tester.pump();
+      asker.pending.single.complete(SeasonQuestionAnswer.fromJson({
+        ..._answerJson(intent: 'recommend', signals: [_signal]),
+        'answer':
+            'Dưới đây là các khuyến nghị do hệ thống quy tắc của Carbon Engine.',
+        'answer_kind': 'carbon_engine',
+        'evidence_required': false,
+      }));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Chưa có tài liệu đã duyệt'), findsNothing);
+      expect(
+          find.textContaining('Nguồn trả lời: Carbon Engine'), findsOneWidget);
+      expect(
+          find.text(
+              'Câu trả lời lấy từ kết quả của Carbon Engine, không cần trích dẫn tài liệu.'),
+          findsOneWidget);
+    });
+
+    testWidgets(
+        'Round 21: an insufficient answer is shown once, without a second notice',
+        (tester) async {
+      final asker = _FakeAsker();
+      await tester.pumpWidget(_host(SeasonQuestionScreen(
+          asker: asker, cropSeasonId: _season, seasonLabel: 'DX')));
+      await tester.ensureVisible(_chip(kSeasonQuestionSuggestions.first.$1));
+      await tester.tap(_chip(kSeasonQuestionSuggestions.first.$1));
+      await tester.pump();
+      // An older server's out-of-scope answer: reason code != the answer text.
+      asker.pending.single.complete(SeasonQuestionAnswer.fromJson({
+        ..._answerJson(intent: 'recommend'),
+        'status': 'insufficient_evidence',
+        'insufficient_reason': 'no_evidence_retrieved',
+        'answer': 'Câu hỏi này nằm ngoài phạm vi.',
+      }));
+      await tester.pumpAndSettle();
+      expect(find.text('Câu hỏi này nằm ngoài phạm vi.'), findsOneWidget);
+      expect(find.text('Chưa có tài liệu đã duyệt đủ để trả lời câu hỏi này.'),
+          findsNothing);
+    });
+
+    test('Round 21: answer_kind / evidence_required, and an older server body',
+        () {
+      SeasonQuestionAnswer parse(Map<String, dynamic> extra,
+              {String intent = 'explain',
+              List<Map<String, dynamic>> signals = const []}) =>
+          SeasonQuestionAnswer.fromJson(
+              {..._answerJson(intent: intent, signals: signals), ...extra});
+      final evidence =
+          parse({'answer_kind': 'knowledge', 'evidence_required': true});
+      expect(evidence.answerKind, 'knowledge');
+      expect(evidence.evidenceRequired, isTrue);
+      expect(parse({'answer_kind': 'bogus'}).answerKind, isNull);
+      expect(parse({}, intent: 'data_gap').answerKind, 'season_data');
+      expect(parse({}, intent: 'evidence').evidenceRequired, isTrue);
+      final rules = parse({}, intent: 'recommend', signals: [_signal]);
+      expect(rules.answerKind, 'carbon_engine');
+      expect(rules.evidenceRequired, isFalse);
+      expect(
+          seasonQuestionNoCitationText(
+              evidenceRequired: true, answerKind: 'carbon_engine'),
+          'Chưa có tài liệu đã duyệt nào khớp với câu hỏi này.');
+      expect(
+          seasonQuestionNoCitationText(
+              evidenceRequired: false, answerKind: 'season_data'),
+          contains('nhật ký canh tác'));
+    });
+
     test('insufficient reasons are shown as text, never as a code', () {
       expect(seasonQuestionInsufficientMessage('no_evidence_retrieved'),
           startsWith('Chưa có tài liệu đã duyệt'));

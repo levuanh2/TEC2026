@@ -8,7 +8,7 @@
 // season's or another person's screen.
 import { useContext, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ApiError } from '../api/client'
-import { askSeasonQuestion, type QuestionAnswer, type QuestionIntent } from '../api/questions'
+import { askSeasonQuestion, type AnswerKind, type QuestionAnswer, type QuestionIntent } from '../api/questions'
 import { suggestIntent } from './questionIntent'
 import { AiRuleRecommendationsCapability } from './aiQuestionsVisibility'
 import './aiQuestions.css'
@@ -286,6 +286,24 @@ export function SeasonQuestionPanel({ seasonId, audience, actionTier: actionTier
   )
 }
 
+/** Round 21: the answer's source, in the same words as the app (`answerKindLabel`). */
+const ANSWER_KIND_LABEL: Record<AnswerKind, string> = {
+  season_data: 'Dữ liệu nhật ký nông hộ',
+  carbon_engine: 'Carbon Engine',
+  knowledge: 'Tài liệu chuyên môn đã duyệt',
+  reference_statistics: 'Số liệu thống kê công khai',
+}
+
+/** "No approved document matched" only where documents are a condition of the answer; a journal
+ *  or Carbon Engine answer says where it comes from instead (same text as the app). */
+function noCitationText(answer: Pick<QuestionAnswer, 'evidenceRequired' | 'answerKind'>): string {
+  if (answer.evidenceRequired) return 'Chưa có tài liệu đã duyệt nào khớp với câu hỏi này.'
+  if (answer.answerKind === 'season_data') return 'Câu trả lời lấy từ nhật ký canh tác của vụ, không cần trích dẫn tài liệu.'
+  if (answer.answerKind === 'carbon_engine') return 'Câu trả lời lấy từ kết quả của Carbon Engine, không cần trích dẫn tài liệu.'
+  if (answer.answerKind === 'reference_statistics') return 'Câu trả lời lấy từ số liệu thống kê công khai, không cần trích dẫn tài liệu.'
+  return 'Câu trả lời này không trích dẫn tài liệu.'
+}
+
 function Answer({ answer, question }: { answer: QuestionAnswer; question: string }) {
   const insufficient = answer.status !== 'generated'
   const aiWritten = answer.answerSource === 'model_generated'
@@ -299,6 +317,7 @@ function Answer({ answer, question }: { answer: QuestionAnswer; question: string
           {aiWritten ? 'Trợ lý AI viết' : 'Hệ thống soạn — không dùng AI'}
         </span>
         <span className="aiq__muted"> · Loại câu hỏi: {INTENT_LABEL[answer.intent] ?? answer.intent}</span>
+        {answer.answerKind && <span className="aiq__muted"> · Nguồn trả lời: {ANSWER_KIND_LABEL[answer.answerKind]}</span>}
       </p>
       {answer.answer && <p className="aiq__text">{answer.answer}</p>}
       <p className="aiq__provenance">
@@ -360,7 +379,7 @@ function Answer({ answer, question }: { answer: QuestionAnswer; question: string
       <div className="aiq__block">
         <h3>Nguồn tài liệu</h3>
         {answer.citations.length === 0 ? (
-          <p className="aiq__muted">Chưa có tài liệu đã duyệt nào khớp với câu hỏi này.</p>
+          <p className="aiq__muted">{noCitationText(answer)}</p>
         ) : (
           <ol className="aiq__citations">
             {answer.citations.map((c) => (

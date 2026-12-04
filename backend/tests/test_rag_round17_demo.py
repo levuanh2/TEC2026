@@ -275,6 +275,50 @@ def test_rule_mode_answers_recommend_with_stored_signals_and_no_model():
     assert body["answer"] == RULE_ONLY_ANSWER and body["recommendations"] == []
     assert [s["rule_code"] for s in body["signals"]] and body["provenance"]["llm_calls"] == 0
     assert body["provenance"]["answer_source"] == "system_composed"
+    # Round 21: a complete Carbon Engine answer -- never "no approved document" above it.
+    assert body["status"] == "generated" and body["insufficient_reason"] is None
+    assert body["answer_kind"] == "carbon_engine" and body["evidence_required"] is False
+
+
+def test_rule_mode_answer_is_complete_even_when_documents_were_retrieved():
+    """The rule slot always declines; with retrieved evidence that is `generator_declined`,
+    which must not reach the client either."""
+    body = _rules_service().answer(reader=Reader(), crop_season_id=SEASON_ID,
+                                   question=QuestionInput(question="Tưới ngập khô xen kẽ AWD giảm phát thải thế nào?",
+                                                          intent=RagIntent.RECOMMEND))
+    assert body["status"] == "generated" and body["insufficient_reason"] is None
+    assert body["answer"] == RULE_ONLY_ANSWER and body["signals"]
+    assert body["answer_kind"] == "carbon_engine" and body["evidence_required"] is False
+
+
+@pytest.mark.parametrize("intent, text, kind, required", [
+    (RagIntent.DATA_GAP, "Vụ này còn thiếu dữ liệu gì?", "season_data", False),
+    (RagIntent.EXPLAIN, "Giải thích kết quả phát thải CO2e của vụ này", "carbon_engine", False),
+    (RagIntent.EVIDENCE, "Tài liệu nào nói về tưới ngập khô xen kẽ?", "knowledge", True),
+])
+def test_read_answers_name_their_source(intent, text, kind, required):
+    body = _rules_service().answer(reader=Reader(), crop_season_id=SEASON_ID,
+                                   question=QuestionInput(question=text, intent=intent))
+    assert body["answer_kind"] == kind and body["evidence_required"] is required
+
+
+def test_answer_kind_by_stated_facts():
+    class F:
+        def __init__(self, kind):
+            self.kind = kind
+    explain = RagIntent.EXPLAIN
+    assert rag_qa.answer_kind(explain, rule_only=False, facts=[F("resource_metric")]) == "season_data"
+    assert rag_qa.answer_kind(explain, rule_only=False, facts=[F("resource_metric"), F("carbon_total")]) == "carbon_engine"
+    assert rag_qa.answer_kind(explain, rule_only=False, facts=[F("reference_statistic")]) == "reference_statistics"
+    assert rag_qa.answer_kind(RagIntent.COMPARE, rule_only=False, facts=[F("benchmark")]) == "carbon_engine"
+    assert rag_qa.answer_kind(RagIntent.DATA_GAP, rule_only=False, facts=[F("carbon_total")]) == "season_data"
+
+
+def test_answer_kind_of_a_model_recommendation_needs_documents():
+    assert rag_qa.answer_kind(RagIntent.RECOMMEND, rule_only=False) == "knowledge"
+    assert rag_qa.answer_kind(RagIntent.RECOMMEND, rule_only=True) == "carbon_engine"
+    assert rag_qa.answer_kind(RagIntent.WHAT_IF, rule_only=False) == "carbon_engine"
+    assert rag_qa.answer_kind(RagIntent.UNKNOWN, rule_only=False) is None
 
 
 def test_rule_mode_still_needs_write_authority():
@@ -315,6 +359,8 @@ def test_rule_mode_shows_no_recommendation_for_an_out_of_scope_or_empty_question
     assert body["status"] == status and body["signals"] == [] and body["recommendations"] == []
     assert body["basis"]["signal_rule_codes"] == [] and body["provenance"]["llm_calls"] == 0
     assert RULE_ONLY_ANSWER not in (body["answer"] or "")
+    # Round 21: never a document claim for an out-of-scope question; state stays consistent.
+    assert body["insufficient_reason"] == ("generator_declined" if status == "insufficient_evidence" else None)
 
 
 def test_rule_only_generator_never_writes_a_recommendation():
@@ -358,6 +404,8 @@ def test_api_national_answer_end_to_end(monkeypatch):
         URL, json={"question": "Phát thải mê-tan từ lúa của Việt Nam năm 2019 theo FAOSTAT?", "intent": "explain"},
         headers=AUTH).json()
     assert "1.315,193 kt CH4" in body["answer"]
+    # Round 21: public statistics only -- never labelled as a Carbon Engine or document answer.
+    assert body["answer_kind"] == "reference_statistics" and body["evidence_required"] is False
     kinds = {f["kind"] for f in body["trusted_facts"]}
     assert kinds == {"reference_statistic"}
     assert all(f["provenance"]["source"] == "FAOSTAT (FAO)" for f in body["trusted_facts"])

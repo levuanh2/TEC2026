@@ -72,7 +72,7 @@ from recommendation.rag import (
 )
 from recommendation.rag.errors import (ActionTierDisabled, QuestionNotEnabledForAccount, QuestionRateLimitUnavailable,
                                        QuestionRateLimited)
-from recommendation.rag.models import SIMULABLE_SCENARIOS
+from recommendation.rag.models import SIMULABLE_SCENARIOS, FactKind
 from recommendation.rag.answers import NEEDS_CLARIFICATION_MESSAGE
 from recommendation.rag.informational import ANSWER_OUT_OF_SCOPE, CapabilityRoutedGenerator
 from recommendation.rag.question_scope import question_topics
@@ -695,7 +695,7 @@ class RagQuestionService:
             if llm is None and question.intent is RagIntent.RECOMMEND:
                 result = _rule_only_result(result, question.question)
             status = result.status
-            return to_response(result, meter, composed=meter.calls == 0)
+            return to_response(result, meter, composed=meter.calls == 0, rule_only=rule_only and llm is None)
         except RagError as exc:
             if _deadline_failure(exc):
                 error_code = QuestionTimedOut.code
@@ -730,19 +730,65 @@ def _rule_only_result(result: RagAnswerResult, question: str) -> RagAnswerResult
     """Model-free RECOMMEND: the stored rule outcomes ARE the answer, but only for an in-scope
     question. A question about pesticides, weather, other farms, or written as instructions (the
     same deterministic `question_scope` check the READ composer uses), or one with no letter at
-    all, gets no recommendation: the signals are dropped, never shown as if they answered it."""
+    all, gets no recommendation: the signals are dropped, never shown as if they answered it.
+
+    Round 21: with stored signals the answer is COMPLETE (status `generated`): the Carbon Engine's
+    deterministic recommendations do not depend on approved documents, so the core's
+    `no_evidence_retrieved` / `generator_declined` (the rule slot always declines) must not reach a
+    client, which would show "no approved document" above the recommendations. An out-of-scope
+    question keeps the READ composer's reason (`generator_declined`), never a document claim."""
     _topics, out_of_scope, _generic = question_topics(question)
     no_text = not any(ch.isalpha() for ch in question)
     if out_of_scope or no_text:
-        return result.model_copy(update={
+        return _revalidated(result, {
             "status": "insufficient_evidence" if out_of_scope else "needs_clarification",
+            "insufficient_reason": "generator_declined" if out_of_scope else None,
             "answer": ANSWER_OUT_OF_SCOPE if out_of_scope else NEEDS_CLARIFICATION_MESSAGE,
             "answer_template": None, "signals": (), "evidence": (), "facts": (), "what_if": None,
             "basis": result.basis.model_copy(update={"signal_rule_codes": ()}) if result.basis else None,
         })
     if result.status == "insufficient_evidence" and result.signals:
-        return result.model_copy(update={"answer": RULE_ONLY_ANSWER, "answer_template": None})
+        return _revalidated(result, {"status": "generated", "insufficient_reason": None,
+                                     "answer": RULE_ONLY_ANSWER, "answer_template": RULE_ONLY_ANSWER})
     return result
+
+
+def _revalidated(result: RagAnswerResult, update: Mapping[str, Any]) -> RagAnswerResult:
+    """`model_copy` skips validation; rebuild so the result's state invariants still hold."""
+    return RagAnswerResult.model_validate({**dict(result), **update})
+
+
+#: Round 21: which source an answer comes from, so clients can label it and show the "no
+#: approved document" notice only where documents are a condition of the answer.
+#: `season_data` = the farm journal; `carbon_engine` = Carbon Engine results, comparisons,
+#: simulations and its stored rule recommendations; `knowledge` = the approved RAG corpus;
+#: `reference_statistics` = published public statistics only (FAOSTAT, local demo).
+ANSWER_KINDS: dict[RagIntent, str] = {
+    RagIntent.DATA_GAP: "season_data",
+    RagIntent.EXPLAIN: "carbon_engine",
+    RagIntent.COMPARE: "carbon_engine",
+    RagIntent.WHAT_IF: "carbon_engine",
+    RagIntent.EVIDENCE: "knowledge",
+    RagIntent.RECOMMEND: "knowledge",  # a model-written recommendation must cite documents
+}
+#: Facts that only the Carbon Engine (or its benchmarks/stored outcomes) produces.
+_ENGINE_FACT_KINDS = frozenset({
+    FactKind.CARBON_TOTAL, FactKind.CARBON_INTENSITY, FactKind.CARBON_BREAKDOWN, FactKind.CARBON_READINESS,
+    FactKind.RULE_SIGNAL, FactKind.BENCHMARK, FactKind.COMPARISON_SEASON, FactKind.WHAT_IF,
+})
+
+
+def answer_kind(intent: RagIntent, *, rule_only: bool, facts: Sequence[Any] = ()) -> str | None:
+    """The answer's source (see `ANSWER_KINDS`); None for a question of no known type. An
+    explain/compare answer is classified by the facts it actually states: journal values only
+    -> `season_data`; public statistics only -> `reference_statistics`."""
+    if intent is RagIntent.RECOMMEND and rule_only:
+        return "carbon_engine"
+    if intent in (RagIntent.EXPLAIN, RagIntent.COMPARE) and facts:
+        kinds = {FactKind(f.kind) for f in facts}
+        if not kinds & _ENGINE_FACT_KINDS:
+            return "reference_statistics" if kinds == {FactKind.REFERENCE_STATISTIC} else "season_data"
+    return ANSWER_KINDS.get(intent)
 
 
 class QuestionTimedOut(RagError):
@@ -809,9 +855,15 @@ def _log_stages(request_id: str | None, timed_out: bool, deadline_s: float, left
         f.get("worker_ms_max", 0.0), f.get("wait_ms", 0.0), f.get("shutdown_ms", 0.0), int(f.get("pending", 0)))
 
 
-def to_response(result: RagAnswerResult, meter: UsageMeter, *, composed: bool) -> dict[str, Any]:
+def to_response(result: RagAnswerResult, meter: UsageMeter, *, composed: bool,
+                rule_only: bool = False) -> dict[str, Any]:
     """Trusted result -> API body. Facts carry canonical values; citations trusted metadata."""
     body = result.model_dump(mode="json")
+    kind = answer_kind(result.intent, rule_only=rule_only, facts=result.facts)
+    body["answer_kind"] = kind
+    # True only when approved documents are a condition of THIS answer: clients show the
+    # "no approved document matched" notice for these answers only.
+    body["evidence_required"] = kind == "knowledge"
     body["trusted_facts"] = body.pop("facts")
     body["citations"] = body.pop("evidence")
     body["provenance"] = {
