@@ -510,6 +510,11 @@ class RagQuestionResponse(BaseModel):
     what_if: dict[str, Any] | None = None
     basis: dict[str, Any] | None = None
     provenance: RagAnswerProvenanceResponse
+    # Round 21: the answer's source -- farm journal, Carbon Engine (incl. stored rule
+    # recommendations), the approved knowledge corpus or public statistics -- and whether approved documents
+    # are a condition of this answer (only then may a client say none matched).
+    answer_kind: Literal["season_data", "carbon_engine", "knowledge", "reference_statistics"] | None = None
+    evidence_required: bool = False
 
 
 # -- Organizations --------------------------------------------------------

@@ -63,13 +63,39 @@ export interface QuestionAnswer {
    *  'model_generated' = written by the configured model (write-tier farmers only). */
   answerSource: 'system_composed' | 'model_generated'
   model: string | null
+  /** Round 21: where the answer comes from -- the farm journal, the Carbon Engine (incl. its
+   *  stored rule recommendations), the approved knowledge corpus or public statistics. */
+  answerKind: AnswerKind | null
+  /** True only when approved documents are a condition of THIS answer: only then may the
+   *  panel say that no approved document matched. */
+  evidenceRequired: boolean
+}
+
+export type AnswerKind = 'season_data' | 'carbon_engine' | 'knowledge' | 'reference_statistics'
+const ANSWER_KINDS: readonly string[] = ['season_data', 'carbon_engine', 'knowledge', 'reference_statistics']
+
+/** A server older than Round 21 sends no `answer_kind`: derive it from the intent the same way
+ *  (backend `rag_qa.ANSWER_KINDS`); a model-free recommendation (stored rule outcomes only) is a
+ *  Carbon Engine answer. */
+const fallbackKind = (intent: string, ruleOnly: boolean): AnswerKind | null => {
+  if (intent === 'data_gap') return 'season_data'
+  if (intent === 'explain' || intent === 'compare' || intent === 'what_if') return 'carbon_engine'
+  if (intent === 'evidence') return 'knowledge'
+  if (intent === 'recommend') return ruleOnly ? 'carbon_engine' : 'knowledge'
+  return null
 }
 
 /** Only https links from trusted citation metadata are ever offered to open. */
 const safeUrl = (url: unknown): string | null =>
   typeof url === 'string' && /^https:\/\/[^\s]+$/.test(url) ? url : null
 
-export const mapAnswer = (x: any): QuestionAnswer => ({
+export const mapAnswer = (x: any): QuestionAnswer => {
+  const answerSource = x.provenance?.answer_source === 'model_generated' ? 'model_generated' : 'system_composed'
+  const answerKind: AnswerKind | null = ANSWER_KINDS.includes(x.answer_kind) ? x.answer_kind
+    : x.answer_kind === undefined
+      ? fallbackKind(x.intent, answerSource === 'system_composed' && (x.signals ?? []).length > 0)
+      : null
+  return {
   status: x.status,
   intent: x.intent,
   cropSeasonId: x.crop_season_id,
@@ -94,9 +120,12 @@ export const mapAnswer = (x: any): QuestionAnswer => ({
     co2eBeforeKg: typeof s.co2e_total_kg_before === 'number' ? s.co2e_total_kg_before : null,
     co2eAfterKg: typeof s.co2e_total_kg_after === 'number' ? s.co2e_total_kg_after : null,
   })),
-  answerSource: x.provenance?.answer_source === 'model_generated' ? 'model_generated' : 'system_composed',
+  answerSource,
   model: x.provenance?.model ?? null,
-})
+  answerKind,
+  evidenceRequired: typeof x.evidence_required === 'boolean' ? x.evidence_required : answerKind === 'knowledge',
+  }
+}
 
 export interface QuestionRequest {
   question: string

@@ -87,6 +87,35 @@ const _insufficientMessages = {
           'Trợ lý chỉ giải thích khuyến nghị đã có, không tự tạo khuyến nghị mới.',
 };
 
+/// Round 21: the answer's source, in the same words as the web panel.
+const _answerKindLabels = {
+  'season_data': 'Dữ liệu nhật ký nông hộ',
+  'carbon_engine': 'Carbon Engine',
+  'knowledge': 'Tài liệu chuyên môn đã duyệt',
+  'reference_statistics': 'Số liệu thống kê công khai',
+};
+
+String? seasonAnswerKindLabel(String? kind) => _answerKindLabels[kind];
+
+/// What the card says when an answer cites no document (same text as web
+/// `noCitationText`): "no approved document matched" only where documents are
+/// a condition of the answer.
+String seasonQuestionNoCitationText(
+    {required bool evidenceRequired, String? answerKind}) {
+  if (evidenceRequired) {
+    return 'Chưa có tài liệu đã duyệt nào khớp với câu hỏi này.';
+  }
+  return switch (answerKind) {
+    'season_data' =>
+      'Câu trả lời lấy từ nhật ký canh tác của vụ, không cần trích dẫn tài liệu.',
+    'carbon_engine' =>
+      'Câu trả lời lấy từ kết quả của Carbon Engine, không cần trích dẫn tài liệu.',
+    'reference_statistics' =>
+      'Câu trả lời lấy từ số liệu thống kê công khai, không cần trích dẫn tài liệu.',
+    _ => 'Câu trả lời này không trích dẫn tài liệu.',
+  };
+}
+
 String seasonQuestionInsufficientMessage(String? code) =>
     _insufficientMessages[code] ??
     'Chưa đủ dữ liệu hoặc tài liệu đã duyệt để trả lời câu hỏi này.';
@@ -587,6 +616,8 @@ class _AnswerCard extends StatelessWidget {
     final intentLabel =
         SeasonQuestionIntent.fromWire(answer.intent)?.label ?? answer.intent;
     final statSources = referenceSources(answer.facts);
+    final kindLabel = seasonAnswerKindLabel(answer.answerKind);
+    final answerText = answer.answer ?? '';
     return AppCard(
       key: const Key('season-question-answer'),
       child: Semantics(
@@ -605,31 +636,40 @@ class _AnswerCard extends StatelessWidget {
               const SizedBox(width: AppSpacing.xs),
               Expanded(
                 child: Text(
-                  '${answer.systemComposed ? 'Hệ thống soạn — không dùng AI' : 'Trợ lý AI viết'} · Loại: $intentLabel',
+                  [
+                    answer.systemComposed
+                        ? 'Hệ thống soạn — không dùng AI'
+                        : 'Trợ lý AI viết',
+                    'Loại: $intentLabel',
+                    if (kindLabel != null) 'Nguồn trả lời: $kindLabel',
+                  ].join(' · '),
                   style: text.labelMedium?.copyWith(color: AppColors.primary),
                 ),
               ),
             ]),
             const SizedBox(height: AppSpacing.md),
-            if (answer.insufficient) ...[
+            // Round 21: an insufficient answer IS the server's explanation (the
+            // web shows the same text); the reason code's wording is only a
+            // fallback, so no second, possibly different notice sits above it.
+            if (answer.insufficient)
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const ExcludeSemantics(
                     child:
                         Icon(Icons.info_outline, color: AppColors.warningText)),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
-                  child: Text(
-                    seasonQuestionInsufficientMessage(
-                        answer.insufficientReason),
+                  child: SelectableText(
+                    answerText.isNotEmpty
+                        ? answerText
+                        : seasonQuestionInsufficientMessage(
+                            answer.insufficientReason),
                     style:
-                        text.bodyMedium?.copyWith(color: AppColors.warningText),
+                        text.bodyLarge?.copyWith(color: AppColors.warningText),
                   ),
                 ),
-              ]),
-              const SizedBox(height: AppSpacing.sm),
-            ],
-            if (answer.answer != null && answer.answer!.isNotEmpty)
-              SelectableText(answer.answer!, style: text.bodyLarge),
+              ])
+            else if (answerText.isNotEmpty)
+              SelectableText(answerText, style: text.bodyLarge),
             if (answer.storedRecommendations.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.md),
               Text('Khuyến nghị đã lưu của hệ thống quy tắc',
@@ -710,9 +750,13 @@ class _AnswerCard extends StatelessWidget {
                     ],
                   ),
                 ),
-            ] else if (!answer.insufficient && statSources.isEmpty) ...[
+            ] else ...[
               const SizedBox(height: AppSpacing.md),
-              Text('Câu trả lời này không trích dẫn tài liệu.',
+              Text(
+                  seasonQuestionNoCitationText(
+                      evidenceRequired: answer.evidenceRequired,
+                      answerKind: answer.answerKind),
+                  key: const Key('season-question-no-citation'),
                   style:
                       text.bodySmall?.copyWith(color: AppColors.textSecondary)),
             ],

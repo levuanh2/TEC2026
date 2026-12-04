@@ -92,6 +92,8 @@ class SeasonQuestionAnswer {
     this.citations = const [],
     this.facts = const [],
     this.storedRecommendations = const [],
+    this.answerKind,
+    this.evidenceRequired = false,
   });
 
   /// `generated` | `insufficient_evidence` | `needs_clarification`.
@@ -109,7 +111,35 @@ class SeasonQuestionAnswer {
   final bool systemComposed;
   final int llmCalls;
 
+  /// Round 21: where the answer comes from: `season_data` (farm journal),
+  /// `carbon_engine` (Carbon Engine results and its stored rule
+  /// recommendations), `knowledge` (approved documents) or
+  /// `reference_statistics` (public statistics); null when unknown.
+  final String? answerKind;
+
+  /// True only when approved documents are a condition of THIS answer: only
+  /// then may the card say that no approved document matched.
+  final bool evidenceRequired;
+
   bool get insufficient => status != 'generated';
+
+  static const _answerKinds = {
+    'season_data',
+    'carbon_engine',
+    'knowledge',
+    'reference_statistics'
+  };
+
+  /// A server older than Round 21 sends no `answer_kind`: the same rule as
+  /// backend `rag_qa.ANSWER_KINDS` (and web `questions.ts`).
+  static String? _fallbackKind(String intent, {required bool ruleOnly}) =>
+      switch (intent) {
+        'data_gap' => 'season_data',
+        'explain' || 'compare' || 'what_if' => 'carbon_engine',
+        'evidence' => 'knowledge',
+        'recommend' => ruleOnly ? 'carbon_engine' : 'knowledge',
+        _ => null,
+      };
 
   static SeasonQuestionAnswer fromJson(Map<String, dynamic> json) {
     List<Map<String, dynamic>> maps(Object? v) => v is List
@@ -117,9 +147,23 @@ class SeasonQuestionAnswer {
         : const <Map<String, dynamic>>[];
     double? number(Object? v) => v is num ? v.toDouble() : null;
     final provenance = json['provenance'];
+    final systemComposed =
+        provenance is! Map || provenance['answer_source'] != 'model_generated';
+    final intent = (json['intent'] as String?) ?? '';
+    final rawKind = json['answer_kind'];
+    final String? answerKind = _answerKinds.contains(rawKind)
+        ? rawKind as String
+        : json.containsKey('answer_kind')
+            ? null
+            : _fallbackKind(intent,
+                ruleOnly: systemComposed && maps(json['signals']).isNotEmpty);
     return SeasonQuestionAnswer(
+      answerKind: answerKind,
+      evidenceRequired: json['evidence_required'] is bool
+          ? json['evidence_required'] as bool
+          : answerKind == 'knowledge',
       status: (json['status'] as String?) ?? 'insufficient_evidence',
-      intent: (json['intent'] as String?) ?? '',
+      intent: intent,
       cropSeasonId: (json['crop_season_id'] as String?) ?? '',
       answer: json['answer'] as String?,
       insufficientReason: json['insufficient_reason'] as String?,
@@ -158,8 +202,7 @@ class SeasonQuestionAnswer {
               co2eAfterKg: number(s['co2e_total_kg_after']),
             ),
       ],
-      systemComposed: provenance is! Map ||
-          provenance['answer_source'] != 'model_generated',
+      systemComposed: systemComposed,
       llmCalls: provenance is Map && provenance['llm_calls'] is int
           ? provenance['llm_calls'] as int
           : 0,

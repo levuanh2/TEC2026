@@ -62,6 +62,21 @@ describe('askSeasonQuestion', () => {
     expect(mapped.facts[0].provenance).toEqual({ source: 'FAOSTAT (FAO)', method: 'FAO TIER 1' })
   })
 
+  it('Round 21: maps answer_kind + evidence_required, and derives them from an older server body', () => {
+    expect(mapAnswer({ ...BODY, answer_kind: 'carbon_engine', evidence_required: false }))
+      .toMatchObject({ answerKind: 'carbon_engine', evidenceRequired: false })
+    expect(mapAnswer({ ...BODY, intent: 'evidence', answer_kind: 'knowledge', evidence_required: true }))
+      .toMatchObject({ answerKind: 'knowledge', evidenceRequired: true })
+    expect(mapAnswer({ ...BODY, answer_kind: 'something_else' })).toMatchObject({ answerKind: null, evidenceRequired: false })
+    // no answer_kind (server before Round 21): same rule as backend rag_qa.ANSWER_KINDS
+    expect(mapAnswer({ ...BODY, intent: 'data_gap' })).toMatchObject({ answerKind: 'season_data', evidenceRequired: false })
+    expect(mapAnswer({ ...BODY, intent: 'evidence' })).toMatchObject({ answerKind: 'knowledge', evidenceRequired: true })
+    expect(mapAnswer({ ...BODY, intent: 'recommend', signals: [{ rule_code: 'awd', type: 'optimization' }] }))
+      .toMatchObject({ answerKind: 'carbon_engine', evidenceRequired: false })
+    expect(mapAnswer({ ...BODY, intent: 'recommend', provenance: { answer_source: 'model_generated' } }))
+      .toMatchObject({ answerKind: 'knowledge', evidenceRequired: true })
+  })
+
   it('maps the error envelope', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(
       { detail: { error: { code: 'generation_unavailable', message: 'm' } } }), { status: 503 })))
