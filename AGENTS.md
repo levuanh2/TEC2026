@@ -626,3 +626,8 @@ Codex: đừng sửa các file trên trong round này trừ khi nhắn trước 
 | `backend/**`, `supabase/migrations/20260929120000_*` + rollback, `web-dashboard/**`, `app/lib/**` + `app/test/**` + `app/pubspec.*`, `docs/WEB_LOGIC_UAT_ROUND5.md` | — (released) | Round 5.1: offline expired-session (máy thật), Carbon p95 < 3 s, Management request cố định, phân trang Home/Journal, harvest-area invariant mọi write path, MRV export (PDF/XLSX/JSON), skip audit. **Không** đổi công thức/hệ số/GWP/methodology. Branch `fix/agricarbon-round5-logic-integrity`, commit local, chưa push/merge/deploy. | — (released) · **DONE**: xem `docs/WEB_LOGIC_UAT_ROUND5.md` §16 |
 
 Codex: đừng sửa các file trên trong round này trừ khi nhắn trước qua Herdr.
+## Round 22 Android status badge extraction (2026-12-05)
+
+| Files | Owner | Task | Status |
+|---|---|---|---|
+| `app/lib/design/components/status_badge.dart`, `app/test/status_badge_narrow_test.dart` | — (released) | Extract the bounded-width status badge fix from conflicted #79; widget regression and CI | done: Flutter analyze passed; widget test pending CI after local command stalled |
