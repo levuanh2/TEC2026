@@ -16,6 +16,8 @@ The local PDF is 2,412,667 bytes; SHA-256 `8b61af97df93ad1c52141312d0646748025f7
 
 The PDF has two-column layout. The parser emitted zero `table_uncertain` flags, which **does not** prove its tables or reading order are correct. A human must inspect page 1, the method/results transition, every table, footnotes, and the page cited by each candidate passage before `READY_FOR_EXPERT_REVIEW`. The article is a regional research case study, not a general farming manual. No result is a Carbon Engine factor.
 
+The **first real local research corpus** is the ignored `.tmp/r22_10_corpus.jsonl`: 44 rows with source/document/version IDs, exact chunk ID and content hash, section path, page range, token count, and extracted content. It is 81,228 bytes; SHA-256 `1a7a2bb4534ade4b0c1eae95e251d2e849362309a0643d2c9a925d4b5ec8ffb0`. It stays local because layout and third-party material have not been manually checked. It has no approval status. Recreating it from the PDF requires the recorded parser/normalizer/chunker versions and source IDs; a changed version or content needs a new `document_version` and does not inherit any earlier approval.
+
 ## Question artifact
 
 `RAG_R22_RICE_QUESTIONS.csv` contains **30 actual Vietnamese rice questions**, all AI-assisted `DRAFT`, all in DEV. Each has an immutable ID, separate question group, source-family lead, topic, intent and difficulty. Questions R22-RICE-001 to 020 are drafting leads from the titles/topics of #126 sources whose rights remain unresolved; they are **not** evidence that those sources answer them. Questions 021 to 030 are research questions tied to R22-10; no relevance judgment is attached. No source text was reproduced in the question file.
