@@ -614,3 +614,8 @@ Codex: đừng sửa các file trên trong round này trừ khi nhắn trước 
 | `backend/**`, `supabase/migrations/20260929120000_*` + rollback, `web-dashboard/**`, `app/lib/**` + `app/test/**` + `app/pubspec.*`, `docs/WEB_LOGIC_UAT_ROUND5.md` | — (released) | Round 5.1: offline expired-session (máy thật), Carbon p95 < 3 s, Management request cố định, phân trang Home/Journal, harvest-area invariant mọi write path, MRV export (PDF/XLSX/JSON), skip audit. **Không** đổi công thức/hệ số/GWP/methodology. Branch `fix/agricarbon-round5-logic-integrity`, commit local, chưa push/merge/deploy. | — (released) · **DONE**: xem `docs/WEB_LOGIC_UAT_ROUND5.md` §16 |
 
 Codex: đừng sửa các file trên trong round này trừ khi nhắn trước qua Herdr.
+## Round 22 local rice research (2026-12-05)
+
+| Files | Owner | Task | Status |
+|---|---|---|---|
+| `docs/rag/RAG_R22_SOURCE_REGISTER.csv`, `docs/rag/RAG_R22_RICE_QUESTIONS.csv`, `docs/rag/RAG_R22_RESEARCH.md` | — (released) | Rights-aware source register, real rice question drafts, local PDF/parser and retrieval evidence; no hosted ingestion or expert approval | done: 10 sources, 30 draft questions, 1 real PDF, BM25 local |

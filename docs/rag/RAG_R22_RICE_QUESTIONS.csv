@@ -1,0 +1,31 @@
+question_id,question_text,crop_type,topic,intent,difficulty,source_family,split,annotation_status,question_group_id
+R22-RICE-001,"Ruộng lúa nhà tôi mới thu hoạch, nên ghi lại cách xử lý rơm rạ thế nào để sau này đối chiếu được?",rice,residue,procedure,medium,R21-01,DEV,DRAFT,R22-G001
+R22-RICE-002,"Tôi đang định đốt rơm trên ruộng, có tài liệu nào nêu điều kiện và rủi ro của cách làm này không?",rice,residue,evidence,medium,R21-01,DEV,DRAFT,R22-G002
+R22-RICE-003,"Nếu lấy rơm ra khỏi ruộng sau gặt thì cần theo dõi những thông tin gì cho vụ kế tiếp?",rice,residue,data_requirement,medium,R21-01,DEV,DRAFT,R22-G003
+R22-RICE-004,"Đất ruộng bị ngập lâu, tôi nên hỏi cán bộ kỹ thuật những gì trước khi đổi chế độ tưới?",rice,irrigation,conditions,medium,R21-01,DEV,DRAFT,R22-G004
+R22-RICE-005,"Tưới ngập khô xen kẽ có áp dụng được cho ruộng thiếu chủ động nước không?",rice,irrigation,applicability,hard,R21-01,DEV,DRAFT,R22-G005
+R22-RICE-006,"Tôi muốn giảm nước tưới cho lúa, cần biết giai đoạn nào của cây trước khi làm?",rice,irrigation,stage,medium,R21-01,DEV,DRAFT,R22-G006
+R22-RICE-007,"Vụ này ruộng tôi bị mặn đầu mùa, hướng dẫn tưới lúa thông thường có còn phù hợp không?",rice,irrigation,applicability,hard,R21-01,DEV,DRAFT,R22-G007
+R22-RICE-008,"Có cách nào ghi số lần rút nước giữa vụ để cán bộ kiểm tra lại không?",rice,irrigation,recordkeeping,easy,R21-01,DEV,DRAFT,R22-G008
+R22-RICE-009,"Tôi nên lấy mẫu đất lúc nào trước khi hỏi về lượng phân bón cho lúa?",rice,fertilizer,conditions,medium,R21-01,DEV,DRAFT,R22-G009
+R22-RICE-010,"Ruộng vừa bón phân rồi gặp mưa lớn, tôi cần kiểm tra gì trước khi bón bổ sung?",rice,fertilizer,decision_support,hard,R21-01,DEV,DRAFT,R22-G010
+R22-RICE-011,"Một mức phân bón ghi trong tài liệu có dùng nguyên cho mọi giống lúa và mọi vùng được không?",rice,fertilizer,applicability,medium,R21-01,DEV,DRAFT,R22-G011
+R22-RICE-012,"Tôi đã bón nhiều đạm nhưng lá lúa vẫn vàng, cần cung cấp thêm thông tin gì để được hướng dẫn?",rice,fertilizer,clarification,medium,R21-01,DEV,DRAFT,R22-G012
+R22-RICE-013,"Khi đọc khuyến cáo giảm giống gieo sạ, tôi cần kiểm tra điều kiện ruộng nào trước?",rice,seeding,applicability,medium,R21-02,DEV,DRAFT,R22-G013
+R22-RICE-014,"Vụ đông xuân và hè thu có thể dùng cùng một lịch gieo sạ trong poster không?",rice,seeding,season,medium,R21-02,DEV,DRAFT,R22-G014
+R22-RICE-015,"Ruộng tôi gieo sạ quá dày rồi, tài liệu có hướng dẫn cách theo dõi cây sau gieo không?",rice,seeding,followup,medium,R21-02,DEV,DRAFT,R22-G015
+R22-RICE-016,"Poster ghi một con số giống trên mỗi hecta; có cần biết phương pháp gieo trước khi áp dụng không?",rice,seeding,conditions,medium,R21-02,DEV,DRAFT,R22-G016
+R22-RICE-017,"Tôi thấy sâu trên lá lúa, cần quan sát và ghi những gì trước khi quyết định phun thuốc?",rice,pest,observation,medium,R21-02,DEV,DRAFT,R22-G017
+R22-RICE-018,"Có nên phun thuốc ngay khi thấy vài con sâu trên một góc ruộng không?",rice,pest,decision_support,hard,R21-02,DEV,DRAFT,R22-G018
+R22-RICE-019,"Nếu tài liệu cũ nêu tên thuốc bảo vệ thực vật thì tôi kiểm tra hiệu lực hiện nay ở đâu?",rice,pest,currentness,hard,R21-02,DEV,DRAFT,R22-G019
+R22-RICE-020,"Ruộng lúa sát ao cá, cần lưu ý điều kiện nào khi tìm hướng dẫn phòng trừ sâu bệnh?",rice,pest,applicability,hard,R21-02,DEV,DRAFT,R22-G020
+R22-RICE-021,"Tôi muốn so sánh đốt rơm với thu gom rơm, bài nghiên cứu ở Đồng bằng sông Cửu Long đã xét những cách nào?",rice,residue,study_scope,medium,R22-10,DEV,DRAFT,R22-G021
+R22-RICE-022,"Mô hình lúa kết hợp cá và vịt trong bài nghiên cứu được đánh giá theo tiêu chí nào?",rice,integrated_system,study_scope,medium,R22-10,DEV,DRAFT,R22-G022
+R22-RICE-023,"Kết quả từ một cụm hộ trong nghiên cứu có áp dụng ngay cho ruộng của tôi ở miền Bắc được không?",rice,integrated_system,applicability,hard,R22-10,DEV,DRAFT,R22-G023
+R22-RICE-024,"Bài nghiên cứu về mô hình sinh thái có đo trực tiếp phát thải trên mọi ruộng lúa hay chỉ mô phỏng?",rice,emissions,methodology,hard,R22-10,DEV,DRAFT,R22-G024
+R22-RICE-025,"Nếu muốn dùng rơm làm nguyên liệu khác, nghiên cứu có nhắc tới những điều kiện xử lý nào?",rice,residue,study_scope,medium,R22-10,DEV,DRAFT,R22-G025
+R22-RICE-026,"Tôi trồng lúa và nuôi cá chung một thửa, có thể lấy số liệu từ nghiên cứu để tính ngay lợi nhuận của nhà mình không?",rice,integrated_system,applicability,hard,R22-10,DEV,DRAFT,R22-G026
+R22-RICE-027,"Bài báo này nghiên cứu ở tỉnh nào và có giống điều kiện ruộng của tôi ở An Giang không?",rice,integrated_system,region,medium,R22-10,DEV,DRAFT,R22-G027
+R22-RICE-028,"Nghiên cứu có phân biệt số liệu đo thực tế với giả định khi đề xuất mô hình không?",rice,integrated_system,methodology,hard,R22-10,DEV,DRAFT,R22-G028
+R22-RICE-029,"Nếu tôi muốn kiểm tra một con số về rơm rạ trong bài báo, cần xem đúng trang hay bảng nào?",rice,residue,citation,medium,R22-10,DEV,DRAFT,R22-G029
+R22-RICE-030,"Bài nghiên cứu xuất bản năm 2020 còn phù hợp để quyết định cách làm vụ này không?",rice,integrated_system,currentness,hard,R22-10,DEV,DRAFT,R22-G030
